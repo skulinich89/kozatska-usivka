@@ -1,0 +1,466 @@
+import math
+import random
+from ursina import Entity, Vec3, Text, distance
+from src.graphics.texture_factory import TextureFactory
+from src.core.interfaces import IInteractable
+from src.core.event_bus import EventBus
+from src.systems.sound_effects import SoundEffectsManager
+from src.graphics.mesh_builders import HumanoidBuilder, NpcAppearanceConfig, CowBuilder, WolfBuilder, ChickenBuilder, ChickBuilder
+from src.entities.environment import CowManureEntity, CoopDirtEntity, ChickenEggEntity
+
+
+class NpcEntity(IInteractable):
+    def __init__(self, name: str, role: str, position: Vec3, appearance: NpcAppearanceConfig, event_bus: EventBus):
+        self.name = name
+        self.role = role
+        self.event_bus = event_bus
+
+        builder = HumanoidBuilder(position=position, config=appearance)
+        self.entity, self.limbs = (
+            builder.build_legs()
+            .build_torso()
+            .build_arms()
+            .build_head()
+            .get_result()
+        )
+        Text(
+            parent=self.entity,
+            text=f"{name}\n({role})",
+            position=(0, 2.38, 0),
+            origin=(0, 0),
+            scale=4.5,
+            billboard=True,
+        )
+        self.entity.collider = "box"
+        self.entity.interactable_ref = self
+        self._anim_phase = hash(name) % 10
+
+    def update(self, dt: float):
+        self._anim_phase += dt * 2.2
+        swing = math.sin(self._anim_phase) * 8.0
+        self.limbs["left_arm"].rotation_x = swing
+        self.limbs["right_arm"].rotation_x = -swing
+
+    def get_prompt(self) -> str:
+        return f"[E] Поговорити з {self.name} ({self.role})"
+
+    def interact(self, player) -> None:
+        self.event_bus.publish("NPC_TALKED", self)
+
+
+class ChickEntity(IInteractable):
+    """Курча (ціпля), яке вилупилося з незібраного яйця і через 10-15 ігрових хвилин виростає в дорослу курку."""
+
+    def __init__(self, position: Vec3, event_bus: EventBus):
+        self.event_bus = event_bus
+        self.entity = ChickBuilder(position).build()
+        self.entity.collider = "box"
+        self.entity.interactable_ref = self
+        self._home = Vec3(position)
+        self._angle = random.uniform(0, 6.28)
+        self.grow_timer = random.uniform(10 * 60, 15 * 60)
+
+    def update(self, dt: float, game_dt: float):
+        if not self.entity.enabled:
+            return
+        self._angle += dt * 1.8
+        nx = max(-13.1, min(-2.9, self._home.x + math.cos(self._angle) * 2.0))
+        nz = max(10.6, min(20.6, self._home.z + math.sin(self._angle) * 2.0))
+        self.entity.look_at(Vec3(nx, 0, nz))
+        self.entity.position = Vec3(nx, 0, nz)
+
+        self.grow_timer -= game_dt
+        if self.grow_timer <= 0:
+            grow_pos = Vec3(self.entity.x, 0, self.entity.z)
+            self.entity.enabled = False
+            self.event_bus.publish("CHICK_GREW_UP", grow_pos)
+
+    def get_prompt(self) -> str:
+        mins_left = max(1, int(self.grow_timer / 60))
+        return f"Маленьке курча (стане дорослою куркою через ~{mins_left} ігр. хв)"
+
+    def interact(self, player) -> None:
+        mins_left = max(1, int(self.grow_timer / 60))
+        self.event_bus.publish("NOTIFY", f"Це ще маленьке курча! Виросте в курку через ~{mins_left} ігр. хв.")
+
+
+class ChickenEntity(IInteractable):
+    """Доросла курка: несе яйця та утворює послід раз на 5-10 хвилин ігрового часу."""
+
+    def __init__(
+        self,
+        position: Vec3,
+        feather_rgba: tuple[int, int, int, int],
+        event_bus: EventBus,
+        eggs_list: list | None = None,
+        dirt_list: list | None = None,
+    ):
+        self.event_bus = event_bus
+        self.eggs_list = eggs_list if eggs_list is not None else []
+        self.dirt_list = dirt_list if dirt_list is not None else []
+        self.entity = ChickenBuilder(position, feather_rgba).build()
+        self.entity.collider = "box"
+        self.entity.interactable_ref = self
+        self._home = Vec3(position)
+        self._angle = random.uniform(0, 6.28)
+        # Частота появи яєць та посліду збільшена у 2 рази порівняно з v15 (50 - 87.5 ігр. хв для яєць, 55 - 95 ігр. хв для посліду)
+        self._egg_timer = random.uniform(50 * 60, 87.5 * 60)
+        self._dirt_timer = random.uniform(55 * 60, 95 * 60)
+
+    def update(self, dt: float, game_dt: float):
+        if not self.entity.enabled:
+            return
+        self._angle += dt * 1.1
+        nx = max(-13.1, min(-2.9, self._home.x + math.cos(self._angle) * 2.3))
+        nz = max(10.6, min(20.6, self._home.z + math.sin(self._angle) * 2.3))
+        self.entity.look_at(Vec3(nx, 0, nz))
+        self.entity.position = Vec3(nx, 0, nz)
+
+        # Коли яєць у загоні більше 15 (> 15), нові кури вже не несуть
+        self._egg_timer -= game_dt
+        if self._egg_timer <= 0:
+            self._egg_timer = random.uniform(50 * 60, 87.5 * 60)
+            active_eggs = [e for e in self.eggs_list if e.enabled]
+            if len(active_eggs) <= 15:
+                egg_pos = Vec3(
+                    self.entity.x + random.uniform(-0.55, 0.55),
+                    0,
+                    self.entity.z + random.uniform(-0.55, 0.55),
+                )
+                self.eggs_list.append(ChickenEggEntity(egg_pos, self.event_bus))
+
+        # Коли посліду більше 20 (> 20), новий послід вже не з'являється
+        self._dirt_timer -= game_dt
+        if self._dirt_timer <= 0:
+            self._dirt_timer = random.uniform(55 * 60, 95 * 60)
+            active_dirt = [d for d in self.dirt_list if d.enabled]
+            if len(active_dirt) <= 20:
+                dirt_pos = Vec3(
+                    self.entity.x + random.uniform(-0.65, 0.65),
+                    0,
+                    self.entity.z + random.uniform(-0.65, 0.65),
+                )
+                self.dirt_list.append(CoopDirtEntity(dirt_pos, self.event_bus))
+
+    def get_prompt(self) -> str:
+        return "[E] Зарізати курку та обпатрати пір'я"
+
+    def interact(self, player) -> None:
+        self.entity.enabled = False
+        self.event_bus.publish("ITEM_COLLECTED", "feathers")
+        self.event_bus.publish("RESOURCE_GAINED", ("feathers", 2))
+        self.event_bus.publish("RESOURCE_GAINED", ("chicken_meat", 1))
+        self.event_bus.publish("NOTIFY", "Курку зарізано та обпатрано (+2 пір'я, +1 курятина)!")
+
+
+class CowEntity(IInteractable):
+    """
+    Корова на фермі: доїти можна лише з відром у руці та не частіше ніж раз на 300 секунд.
+    """
+
+    MILK_COOLDOWN_SECONDS = 300.0  # 300 секунд
+
+    def __init__(self, position: Vec3, event_bus: EventBus, manure_list: list, player_state):
+        self.event_bus = event_bus
+        self.manure_list = manure_list
+        self.player_state = player_state
+        self.entity, self.head_pivot, self.tail_pivot = CowBuilder(position).build()
+        self.entity.collider = "box"
+        self.entity.interactable_ref = self
+        self._phase = random.uniform(0, 6.28)
+        self._manure_timer = random.uniform(18.0, 32.0)
+        self.milk_cooldown = 0.0
+
+    def update(self, dt: float):
+        self._phase += dt * 1.4
+        self.head_pivot.rotation_x = math.sin(self._phase) * 14.0
+        self.tail_pivot.rotation_z = math.sin(self._phase * 2.3) * 18.0
+        if self.milk_cooldown > 0:
+            self.milk_cooldown = max(0.0, self.milk_cooldown - dt)
+
+        self._manure_timer -= dt
+        if self._manure_timer <= 0:
+            self._manure_timer = random.uniform(35.0, 55.0)
+            active_piles = [m for m in self.manure_list if m.enabled]
+            if len(active_piles) < 10:
+                drop_pos = Vec3(
+                    self.entity.x + random.uniform(-1.1, 1.1),
+                    0,
+                    self.entity.z - 1.1 + random.uniform(-0.5, 0.5),
+                )
+                self.manure_list.append(CowManureEntity(drop_pos, self.event_bus, self.player_state))
+
+    def get_prompt(self) -> str:
+        if self.milk_cooldown > 0:
+            return f"Корова відпочиває після доїння (можна подоїти через {int(self.milk_cooldown)} сек)"
+        if not self.player_state.is_holding_bucket:
+            return "Візьміть у руку Відро (коліщатко миші), щоб подоїти корову"
+        return "[E] Подоїти корову у відро"
+
+    def interact(self, player) -> None:
+        if self.milk_cooldown > 0:
+            self.event_bus.publish("NOTIFY", f"Цю корову вже подоїли! Зачекайте ще {int(self.milk_cooldown)} сек.")
+            return
+        if not self.player_state.is_holding_bucket:
+            self.event_bus.publish("NOTIFY", "Щоб подоїти корову, оберіть Відро дубове коване коліщатком миші!")
+            return
+        self.milk_cooldown = self.MILK_COOLDOWN_SECONDS
+        SoundEffectsManager.play_cow_moo()
+        self.event_bus.publish("ITEM_COLLECTED", "cow_milked")
+        self.event_bus.publish("RESOURCE_GAINED", ("milk", 1))
+        self.event_bus.publish("NOTIFY", "Ви подоїли корову (+1 Свіже молоко)! Можна злити в бочку поруч.")
+
+
+class WolfEntity(IInteractable):
+    """
+    Лісовий вовк у далекому лісі (~30 хат від села).
+    Сам переслідує та атакує гравця, коли той підходить на відстань 2 хат (~9.5 метрів)!
+    """
+
+    AGGRO_RADIUS = 9.5  # ~2 хати
+    ATTACK_RANGE = 2.4
+
+    def __init__(self, position: Vec3, event_bus: EventBus):
+        self.event_bus = event_bus
+        self.entity, self.legs = WolfBuilder(position).build()
+        self.label = Text(parent=self.entity, text="Вовк [60 HP]", position=(0, 1.45, 0), origin=(0, 0), scale=4.0, billboard=True)
+        self.entity.collider = "box"
+        self.entity.interactable_ref = self
+        self._home = Vec3(position)
+        self._angle = random.uniform(0, 6.28)
+        self.hp = 60
+        self._attack_cooldown = 0.0
+
+    def update(self, dt: float, player_pos: Vec3):
+        if not self.entity.enabled:
+            return
+        if self._attack_cooldown > 0:
+            self._attack_cooldown -= dt
+
+        flat_player = Vec3(player_pos.x, 0, player_pos.z)
+        dist = distance(self.entity.position, flat_player)
+
+        if dist <= self.AGGRO_RADIUS:
+            # Агресія: вовк біжить до гравця й атакує
+            self.entity.look_at(flat_player)
+            if dist > self.ATTACK_RANGE:
+                move_dir = (flat_player - self.entity.position).normalized()
+                self.entity.position += move_dir * dt * 4.4
+            elif self._attack_cooldown <= 0:
+                self._attack_cooldown = 1.6
+                self.event_bus.publish("PLAYER_ATTACKED", ("Вовк", 12))
+            swing = math.sin(self._angle * 16.0) * 28.0
+            self._angle += dt * 1.5
+        else:
+            # Спокійне патрулювання лісу
+            self._angle += dt * 0.65
+            nx = self._home.x + math.cos(self._angle) * 4.0
+            nz = self._home.z + math.sin(self._angle) * 4.0
+            self.entity.look_at(Vec3(nx, 0, nz))
+            self.entity.position = Vec3(nx, 0, nz)
+            swing = math.sin(self._angle * 8.0) * 18.0
+
+        for idx, leg in enumerate(self.legs):
+            leg.rotation_x = swing if idx % 2 == 0 else -swing
+
+    def get_prompt(self) -> str:
+        return f"[E] Атакувати вовка ({self.hp} HP)"
+
+    def take_hit(self, damage: int):
+        self.hp -= damage
+        if self.hp <= 0:
+            self.entity.enabled = False
+            self.event_bus.publish("ITEM_COLLECTED", "wolf_hunted")
+            self.event_bus.publish("RESOURCE_GAINED", ("wolf_pelt", 1))
+            self.event_bus.publish("NOTIFY", "Ви здолали вовка (+1 шкура вовка)!")
+        else:
+            self.label.text = f"Вовк [{self.hp} HP]"
+            self.event_bus.publish("NOTIFY", f"Ви вдарили вовка на {damage} урону! Залишилось {self.hp} HP.")
+
+    def interact(self, player) -> None:
+        self.event_bus.publish("PLAYER_STRIKE", self)
+
+
+class BanditEntity(IInteractable):
+    """
+    Лісовий розбійник у розширеному лісі.
+    Агресивно атакує гравця при наближенні на відстань 2 хат (~9.5 метрів)
+    та відновлюється орієнтовно кожні 180-300 секунд після перемоги.
+    """
+
+    AGGRO_RADIUS = 9.5  # ~2 хати
+    ATTACK_RANGE = 2.5
+
+    def __init__(self, position: Vec3, appearance: NpcAppearanceConfig, event_bus: EventBus):
+        self.event_bus = event_bus
+        builder = HumanoidBuilder(position=position, config=appearance)
+        self.entity, self.limbs = builder.build_legs().build_torso().build_arms().build_head().get_result()
+        self.label = Text(parent=self.entity, text="Розбійник [85 HP]", position=(0, 2.35, 0), origin=(0, 0), scale=4.5, billboard=True)
+        self.entity.collider = "box"
+        self.entity.interactable_ref = self
+        self._home = Vec3(position)
+        self._angle = random.uniform(0, 6.28)
+        self.hp = 85
+        self._attack_cooldown = 0.0
+        self._respawn_timer = 0.0
+
+    def update(self, dt: float, player_pos: Vec3):
+        if not self.entity.enabled:
+            if self._respawn_timer > 0:
+                self._respawn_timer -= dt
+                if self._respawn_timer <= 0:
+                    self.hp = 85
+                    self.label.text = "Розбійник [85 HP]"
+                    self.entity.position = Vec3(self._home)
+                    self.entity.enabled = True
+                    self.event_bus.publish("NOTIFY", "У лісі знову з'явився розбійник!")
+            return
+        if self._attack_cooldown > 0:
+            self._attack_cooldown -= dt
+
+        flat_player = Vec3(player_pos.x, 0, player_pos.z)
+        dist = distance(self.entity.position, flat_player)
+
+        if dist <= self.AGGRO_RADIUS:
+            self.entity.look_at(flat_player)
+            if dist > self.ATTACK_RANGE:
+                move_dir = (flat_player - self.entity.position).normalized()
+                self.entity.position += move_dir * dt * 3.8
+            elif self._attack_cooldown <= 0:
+                self._attack_cooldown = 1.8
+                self.event_bus.publish("PLAYER_ATTACKED", ("Розбійник", 16))
+            self._angle += dt * 1.4
+            swing = math.sin(self._angle * 12.0) * 24.0
+        else:
+            self._angle += dt * 0.55
+            nx = self._home.x + math.cos(self._angle) * 3.5
+            nz = self._home.z + math.sin(self._angle) * 3.5
+            self.entity.look_at(Vec3(nx, 0, nz))
+            self.entity.position = Vec3(nx, 0, nz)
+            swing = math.sin(self._angle * 6.0) * 16.0
+
+        self.limbs["left_arm"].rotation_x = swing
+        self.limbs["right_arm"].rotation_x = -swing
+
+    def get_prompt(self) -> str:
+        return f"[E] Битися з розбійником ({self.hp} HP)"
+
+    def take_hit(self, damage: int):
+        self.hp -= damage
+        if self.hp <= 0:
+            self.entity.enabled = False
+            self._respawn_timer = random.uniform(180.0, 300.0)
+            self.event_bus.publish("ITEM_COLLECTED", "bandit_defeated")
+            self.event_bus.publish("BONUS_TALERS", 20)
+            self.event_bus.publish("NOTIFY", "Ви перемогли розбійника (+20 талярів трофеїв)!")
+        else:
+            self.label.text = f"Розбійник [{self.hp} HP]"
+            self.event_bus.publish("NOTIFY", f"Удар по розбійнику (-{damage} HP)! Залишилось {self.hp} HP.")
+
+    def interact(self, player) -> None:
+        self.event_bus.publish("PLAYER_STRIKE", self)
+
+
+class HareEntity(IInteractable):
+    """Лісовий заєць: швидка мисливська здобич у розширеному лісі."""
+
+    def __init__(self, position: Vec3, event_bus: EventBus):
+        self.event_bus = event_bus
+        fur_tex = TextureFactory.create_solid_texture((156, 134, 108, 255), noise=12)
+        ear_tex = TextureFactory.create_solid_texture((122, 98, 76, 255), noise=8)
+        self.entity = Entity(position=position)
+        Entity(parent=self.entity, model="sphere", scale=(0.36, 0.34, 0.56), position=(0, 0.24, 0), texture=fur_tex)
+        Entity(parent=self.entity, model="sphere", scale=(0.24, 0.24, 0.28), position=(0, 0.38, 0.26), texture=fur_tex)
+        Entity(parent=self.entity, model="cube", scale=(0.06, 0.26, 0.08), position=(-0.07, 0.56, 0.24), rotation=(-12, 0, 0), texture=ear_tex)
+        Entity(parent=self.entity, model="cube", scale=(0.06, 0.26, 0.08), position=(0.07, 0.56, 0.24), rotation=(-12, 0, 0), texture=ear_tex)
+        self.label = Text(parent=self.entity, text="Заєць [25 HP]", position=(0, 0.95, 0), origin=(0, 0), scale=3.5, billboard=True)
+        self.entity.collider = "box"
+        self.entity.interactable_ref = self
+        self._home = Vec3(position)
+        self._angle = random.uniform(0, 6.28)
+        self.hp = 25
+
+    def update(self, dt: float, player_pos: Vec3):
+        if not self.entity.enabled:
+            return
+        self._angle += dt * 1.35
+        nx = self._home.x + math.cos(self._angle) * 5.5
+        nz = self._home.z + math.sin(self._angle) * 5.5
+        self.entity.look_at(Vec3(nx, 0, nz))
+        self.entity.position = Vec3(nx, 0, nz)
+
+    def get_prompt(self) -> str:
+        return f"[E] або [ЛКМ] Полювати на зайця ({self.hp} HP)"
+
+    def take_hit(self, damage: int):
+        self.hp -= damage
+        if self.hp <= 0:
+            self.entity.enabled = False
+            self.event_bus.publish("RESOURCE_GAINED", ("hare_pelt", 1))
+            self.event_bus.publish("SKILL_XP", ("hunting", 12.0))
+            self.event_bus.publish("NOTIFY", "Ви вполювали зайця (+1 Шкурка зайця, +12 Полювання)!")
+        else:
+            self.label.text = f"Заєць [{self.hp} HP]"
+
+    def interact(self, player) -> None:
+        self.event_bus.publish("PLAYER_STRIKE", self)
+
+
+class FoxEntity(IInteractable):
+    """Руда лисиця у розширеному лісі: обережна, але атакує при підході на 2 хати."""
+
+    AGGRO_RADIUS = 9.5
+    ATTACK_RANGE = 2.3
+
+    def __init__(self, position: Vec3, event_bus: EventBus):
+        self.event_bus = event_bus
+        fox_tex = TextureFactory.create_solid_texture((208, 92, 34, 255), noise=14)
+        tail_tex = TextureFactory.create_solid_texture((238, 232, 222, 255), noise=6)
+        self.entity = Entity(position=position)
+        Entity(parent=self.entity, model="cube", scale=(0.40, 0.42, 0.92), position=(0, 0.46, 0), texture=fox_tex)
+        Entity(parent=self.entity, model="cube", scale=(0.30, 0.28, 0.34), position=(0, 0.62, 0.52), texture=fox_tex)
+        Entity(parent=self.entity, model="cube", scale=(0.16, 0.16, 0.55), position=(0, 0.48, -0.62), rotation=(22, 0, 0), texture=tail_tex)
+        self.label = Text(parent=self.entity, text="Лисиця [40 HP]", position=(0, 1.25, 0), origin=(0, 0), scale=3.8, billboard=True)
+        self.entity.collider = "box"
+        self.entity.interactable_ref = self
+        self._home = Vec3(position)
+        self._angle = random.uniform(0, 6.28)
+        self.hp = 40
+        self._attack_cd = 0.0
+
+    def update(self, dt: float, player_pos: Vec3):
+        if not self.entity.enabled:
+            return
+        if self._attack_cd > 0:
+            self._attack_cd -= dt
+        flat_p = Vec3(player_pos.x, 0, player_pos.z)
+        dist = distance(self.entity.position, flat_p)
+        if dist <= self.AGGRO_RADIUS:
+            self.entity.look_at(flat_p)
+            if dist > self.ATTACK_RANGE:
+                self.entity.position += (flat_p - self.entity.position).normalized() * dt * 4.2
+            elif self._attack_cd <= 0:
+                self._attack_cd = 1.7
+                self.event_bus.publish("PLAYER_ATTACKED", ("Лисиця", 9))
+        else:
+            self._angle += dt * 0.85
+            nx = self._home.x + math.cos(self._angle) * 5.0
+            nz = self._home.z + math.sin(self._angle) * 5.0
+            self.entity.look_at(Vec3(nx, 0, nz))
+            self.entity.position = Vec3(nx, 0, nz)
+
+    def get_prompt(self) -> str:
+        return f"[E] або [ЛКМ] Полювати на лисицю ({self.hp} HP)"
+
+    def take_hit(self, damage: int):
+        self.hp -= damage
+        if self.hp <= 0:
+            self.entity.enabled = False
+            self.event_bus.publish("RESOURCE_GAINED", ("fox_pelt", 1))
+            self.event_bus.publish("SKILL_XP", ("hunting", 16.0))
+            self.event_bus.publish("NOTIFY", "Ви вполювали лисицю (+1 Хутро лисиці, +16 Полювання)!")
+        else:
+            self.label.text = f"Лисиця [{self.hp} HP]"
+
+    def interact(self, player) -> None:
+        self.event_bus.publish("PLAYER_STRIKE", self)
