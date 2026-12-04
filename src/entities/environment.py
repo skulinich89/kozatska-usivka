@@ -1128,7 +1128,13 @@ class ChurchBellTowerEntity(Entity, IInteractable):
         import struct
         import wave
 
-        wav_path = "church_festive_bells.wav"
+        os.makedirs("sound", exist_ok=True)
+        wav_path = os.path.join("sound", "church_festive_bells.wav")
+        if os.path.exists("church_festive_bells.wav") and not os.path.exists(wav_path):
+            try:
+                os.replace("church_festive_bells.wav", wav_path)
+            except Exception:
+                pass
         if os.path.exists(wav_path):
             return wav_path
         try:

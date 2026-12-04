@@ -112,7 +112,6 @@ class CossackSlobodaApp:
         self.river_grass: list[RiverbankGrassPatchEntity] = []
         self.snow_drifts: list[Entity] = []
         self.paths: list[Entity] = []
-        self.hills: list[dict] = []
         self._interact_cooldown = 0.0
 
         self.event_bus.subscribe("FISH_CAUGHT", self._on_fish_caught)
@@ -131,6 +130,7 @@ class CossackSlobodaApp:
 
         self._setup_world()
         self.hud.update_active_slot_hud()
+        SoundEffectsManager.sync_background_music()
 
     def _build_house(self, pos: Vec3, is_manor: bool = False, painted: bool = False, is_forester_cabin: bool = False):
         if is_forester_cabin:
@@ -282,13 +282,6 @@ class CossackSlobodaApp:
             scale=(1100, 1, 1100),
             texture=TextureFactory.create_ground_texture("SUMMER"),
             texture_scale=(90, 90),
-        )
-        # Товстий невидимий колайдер під землею, щоб гравець ніколи не міг провалитися крізь текстуру підлоги
-        Entity(
-            model="cube",
-            scale=(1100, 10, 1100),
-            position=(0, -5.0, 0),
-            visible=False,
             collider="box",
         )
 
@@ -590,14 +583,6 @@ class CossackSlobodaApp:
             (182.0, -225.0, 28.0, 3.8, 26.0),
         ]:
             Entity(model="sphere", scale=(sx, sy, sz), position=(hx, -sy * 0.25, hz), texture=hill_tex)
-            self.hills.append({
-                "x": hx,
-                "z": hz,
-                "rx": sx * 0.5,
-                "rz": sz * 0.5,
-                "sy": sy,
-                "base_y": -sy * 0.25,
-            })
 
         # Збільшуємо кількість дерев у лісі в 3 рази та виключаємо потрапляння у воду (річка на Z=46, тримаємось поза [34..58])
         rng_forest = random.Random(2026)
@@ -621,7 +606,6 @@ class CossackSlobodaApp:
             safe_pos = Vec3(pos.x, pos.y, pos.z)
             if is_tree and 33.0 <= safe_pos.z <= 58.0:
                 safe_pos.z = 27.0
-            safe_pos.y = self._get_terrain_height(safe_pos.x, safe_pos.z)
             f = FloraEntity(sp, title, item, is_tree, safe_pos, self.event_bus, scale_mult=sc, wood_only=wood_only)
             f.player_state = self.player_state
             f.collider = "box"
@@ -647,23 +631,19 @@ class CossackSlobodaApp:
             ("flax", Vec3(215, 0, -130)),
         ]
         for f_type, f_pos in forage_coords:
-            adj_pos = Vec3(f_pos.x, self._get_terrain_height(f_pos.x, f_pos.z), f_pos.z)
-            fe = ForestForageEntity(f_type, adj_pos, self.event_bus)
+            fe = ForestForageEntity(f_type, f_pos, self.event_bus)
             self.forest_forage.append(fe)
             self.time_manager.register_observer(fe)
 
         # Зайці (+2 -> всього 5) та лисиці (+2 -> всього 4) для полювання в лісі
         for hp_pos in [Vec3(132, 0, -45), Vec3(172, 0, -125), Vec3(208, 0, -215), Vec3(154, 0, -72), Vec3(192, 0, -155)]:
-            adj_hp = Vec3(hp_pos.x, self._get_terrain_height(hp_pos.x, hp_pos.z), hp_pos.z)
-            self.hares.append(HareEntity(adj_hp, self.event_bus))
+            self.hares.append(HareEntity(hp_pos, self.event_bus))
         for fx_pos in [Vec3(148, 0, -90), Vec3(195, 0, -175), Vec3(166, 0, -118), Vec3(214, 0, -210)]:
-            adj_fx = Vec3(fx_pos.x, self._get_terrain_height(fx_pos.x, fx_pos.z), fx_pos.z)
-            self.foxes.append(FoxEntity(adj_fx, self.event_bus))
+            self.foxes.append(FoxEntity(fx_pos, self.event_bus))
 
         # Вовки (+3 -> всього 5)
         for wp in [Vec3(145, 0, -65), Vec3(196, 0, -165), Vec3(160, 0, -98), Vec3(184, 0, -138), Vec3(222, 0, -228)]:
-            adj_wp = Vec3(wp.x, self._get_terrain_height(wp.x, wp.z), wp.z)
-            self.wolves.append(WolfEntity(adj_wp, self.event_bus))
+            self.wolves.append(WolfEntity(wp, self.event_bus))
 
         bandit_cfg = NpcAppearanceConfig(
             face_archetype="bandit",
@@ -676,8 +656,7 @@ class CossackSlobodaApp:
             hat_rgba=(26, 26, 30, 255),
         )
         for bp in [Vec3(158, 0, -105), Vec3(210, 0, -205)]:
-            adj_bp = Vec3(bp.x, self._get_terrain_height(bp.x, bp.z), bp.z)
-            self.bandits.append(BanditEntity(adj_bp, bandit_cfg, self.event_bus))
+            self.bandits.append(BanditEntity(bp, bandit_cfg, self.event_bus))
 
     def _on_season_changed(self, new_season: Season):
         is_winter = new_season == Season.WINTER
@@ -823,6 +802,7 @@ class CossackSlobodaApp:
 
     def _on_player_attacked(self, data):
         attacker_name, raw_dmg = data
+        SoundEffectsManager.play_player_grunt_u()
         taken = self.player_state.take_damage(raw_dmg)
         self.event_bus.publish("NOTIFY", f"{attacker_name} атакує вас! Отримано -{taken} HP (броня: {self.player_state.armor}).")
         if self.player_state.hp <= 0:
@@ -861,8 +841,7 @@ class CossackSlobodaApp:
 
         for cand in candidates:
             ent = getattr(cand, "entity", cand)
-            base_y = max(ent.position.y, self._get_terrain_height(ent.position.x, ent.position.z))
-            pos = Vec3(ent.position.x, base_y + 1.0, ent.position.z)
+            pos = ent.position + Vec3(0, 1.0, 0)
             vec = pos - cam_pos
             d = vec.length()
             if d <= best_dist and d > 0.01:
@@ -871,19 +850,6 @@ class CossackSlobodaApp:
                     best_target = cand
 
         return best_target
-
-    def _get_terrain_height(self, x: float, z: float) -> float:
-        max_surface_y = 0.0
-        for h in self.hills:
-            dx = (x - h["x"]) / max(0.001, h["rx"])
-            dz = (z - h["z"]) / max(0.001, h["rz"])
-            r2 = dx * dx + dz * dz
-            if r2 < 1.0:
-                dome_h = (h["sy"] * 0.5) * ((1.0 - r2) ** 0.5)
-                surface_y = h["base_y"] + dome_h
-                if surface_y > max_surface_y:
-                    max_surface_y = surface_y
-        return max_surface_y
 
     def update(self):
         dt = time.dt
@@ -914,18 +880,20 @@ class CossackSlobodaApp:
         is_moving = held_keys["w"] or held_keys["a"] or held_keys["s"] or held_keys["d"]
         target_speed = 12.0 if (held_keys["shift"] and is_moving and self.player_state.stamina > 0) else 7.0
         self.player.speed += (target_speed - self.player.speed) * min(1.0, safe_dt * 14.0)
-        terrain_y = self._get_terrain_height(self.player.x, self.player.z)
-        # Захист від провалювання під землю або схил пагорба
-        if self.player.y <= terrain_y + 0.08:
-            self.player.y = terrain_y
-            self.player.grounded = True
-            if hasattr(self.player, "air_time"):
-                self.player.air_time = 0.0
-        elif terrain_y > 0.02 and self.player.y < terrain_y + 0.45 and not held_keys["space"]:
-            self.player.y += (terrain_y - self.player.y) * min(1.0, safe_dt * 18.0)
-            self.player.grounded = True
-            if hasattr(self.player, "air_time"):
-                self.player.air_time = 0.0
+        if not hasattr(self, "_footstep_timer"):
+            self._footstep_timer = 0.0
+        if is_moving and self.player.grounded:
+            self._footstep_timer -= safe_dt
+            if self._footstep_timer <= 0:
+                if target_speed > 8.0:
+                    self._footstep_timer = 0.28
+                    SoundEffectsManager.play_player_run_step()
+                else:
+                    self._footstep_timer = 0.46
+                    SoundEffectsManager.play_player_walk_step()
+        else:
+            self._footstep_timer = 0.05
+
         if target_speed > 8.0:
             self.player_state.stamina = max(0.0, self.player_state.stamina - safe_dt * 15.0)
             self.player_state.gain_skill_xp("running", safe_dt * 6.0)
@@ -986,20 +954,15 @@ class CossackSlobodaApp:
         for hare in self.hares:
             if hare.entity.enabled and distance(hare.entity.position, p_pos) < 140:
                 hare.update(dt, p_pos)
-                hare.entity.y = self._get_terrain_height(hare.entity.x, hare.entity.z)
         for fox in self.foxes:
             if fox.entity.enabled and distance(fox.entity.position, p_pos) < 150:
                 fox.update(dt, p_pos)
-                fox.entity.y = self._get_terrain_height(fox.entity.x, fox.entity.z)
         for wolf in self.wolves:
             if wolf.entity.enabled and distance(wolf.entity.position, p_pos) < 160:
                 wolf.update(dt, p_pos)
-                wolf.entity.y = self._get_terrain_height(wolf.entity.x, wolf.entity.z)
         for bandit in self.bandits:
             if bandit.entity.enabled or bandit._respawn_timer > 0:
                 bandit.update(dt, p_pos)
-                if bandit.entity.enabled:
-                    bandit.entity.y = self._get_terrain_height(bandit.entity.x, bandit.entity.z)
 
         h = int(self.time_manager.hour_of_day)
         m = int((self.time_manager.hour_of_day - h) * 60)

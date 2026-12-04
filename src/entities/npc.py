@@ -230,6 +230,7 @@ class WolfEntity(IInteractable):
         self._angle = random.uniform(0, 6.28)
         self.hp = 60
         self._attack_cooldown = 0.0
+        self._has_howled = False
 
     def update(self, dt: float, player_pos: Vec3):
         if not self.entity.enabled:
@@ -241,6 +242,9 @@ class WolfEntity(IInteractable):
         dist = distance(self.entity.position, flat_player)
 
         if dist <= self.AGGRO_RADIUS:
+            if not self._has_howled:
+                self._has_howled = True
+                SoundEffectsManager.play_wolf_howl()
             # Агресія: вовк біжить до гравця й атакує
             self.entity.look_at(flat_player)
             if dist > self.ATTACK_RANGE:
@@ -248,10 +252,12 @@ class WolfEntity(IInteractable):
                 self.entity.position += move_dir * dt * 4.4
             elif self._attack_cooldown <= 0:
                 self._attack_cooldown = 1.6
+                SoundEffectsManager.play_wolf_bite()
                 self.event_bus.publish("PLAYER_ATTACKED", ("Вовк", 12))
             swing = math.sin(self._angle * 16.0) * 28.0
             self._angle += dt * 1.5
         else:
+            self._has_howled = False
             # Спокійне патрулювання лісу
             self._angle += dt * 0.65
             nx = self._home.x + math.cos(self._angle) * 4.0
@@ -303,6 +309,8 @@ class BanditEntity(IInteractable):
         self.hp = 85
         self._attack_cooldown = 0.0
         self._respawn_timer = 0.0
+        self._noticed_player = False
+        self._step_sfx_timer = 0.0
 
     def update(self, dt: float, player_pos: Vec3):
         if not self.entity.enabled:
@@ -322,16 +330,27 @@ class BanditEntity(IInteractable):
         dist = distance(self.entity.position, flat_player)
 
         if dist <= self.AGGRO_RADIUS:
+            if not self._noticed_player:
+                self._noticed_player = True
+                self._step_sfx_timer = 1.2
+                SoundEffectsManager.play_bandit_approaching_steps()
+            elif self._step_sfx_timer > 0:
+                self._step_sfx_timer -= dt
+                if self._step_sfx_timer <= 0 and dist > self.ATTACK_RANGE:
+                    self._step_sfx_timer = 1.6
+                    SoundEffectsManager.play_bandit_approaching_steps()
             self.entity.look_at(flat_player)
             if dist > self.ATTACK_RANGE:
                 move_dir = (flat_player - self.entity.position).normalized()
                 self.entity.position += move_dir * dt * 3.8
             elif self._attack_cooldown <= 0:
                 self._attack_cooldown = 1.8
+                SoundEffectsManager.play_bandit_face_punch()
                 self.event_bus.publish("PLAYER_ATTACKED", ("Розбійник", 16))
             self._angle += dt * 1.4
             swing = math.sin(self._angle * 12.0) * 24.0
         else:
+            self._noticed_player = False
             self._angle += dt * 0.55
             nx = self._home.x + math.cos(self._angle) * 3.5
             nz = self._home.z + math.sin(self._angle) * 3.5
@@ -407,10 +426,9 @@ class HareEntity(IInteractable):
 
 
 class FoxEntity(IInteractable):
-    """Руда лисиця у розширеному лісі: обережна, але атакує при підході на 2 хати."""
+    """Руда лисиця у розширеному лісі: не нападає на персонажа та тримається осторонь, як і заєць."""
 
-    AGGRO_RADIUS = 9.5
-    ATTACK_RANGE = 2.3
+    SHY_RADIUS = 10.5
 
     def __init__(self, position: Vec3, event_bus: EventBus):
         self.event_bus = event_bus
@@ -426,33 +444,32 @@ class FoxEntity(IInteractable):
         self._home = Vec3(position)
         self._angle = random.uniform(0, 6.28)
         self.hp = 40
-        self._attack_cd = 0.0
 
     def update(self, dt: float, player_pos: Vec3):
         if not self.entity.enabled:
             return
-        if self._attack_cd > 0:
-            self._attack_cd -= dt
         flat_p = Vec3(player_pos.x, 0, player_pos.z)
-        dist = distance(self.entity.position, flat_p)
-        if dist <= self.AGGRO_RADIUS:
-            self.entity.look_at(flat_p)
-            if dist > self.ATTACK_RANGE:
-                self.entity.position += (flat_p - self.entity.position).normalized() * dt * 4.2
-            elif self._attack_cd <= 0:
-                self._attack_cd = 1.7
-                self.event_bus.publish("PLAYER_ATTACKED", ("Лисиця", 9))
+        flat_self = Vec3(self.entity.x, 0, self.entity.z)
+        dist = distance(flat_self, flat_p)
+        if dist < self.SHY_RADIUS:
+            away_vec = flat_self - flat_p
+            if away_vec.length() > 0.01:
+                away_dir = away_vec.normalized()
+                target = flat_self + away_dir * 3.0
+                self.entity.look_at(Vec3(target.x, self.entity.y, target.z))
+                self.entity.position += away_dir * dt * 5.2
         else:
             self._angle += dt * 0.85
             nx = self._home.x + math.cos(self._angle) * 5.0
             nz = self._home.z + math.sin(self._angle) * 5.0
-            self.entity.look_at(Vec3(nx, 0, nz))
-            self.entity.position = Vec3(nx, 0, nz)
+            self.entity.look_at(Vec3(nx, self.entity.y, nz))
+            self.entity.position = Vec3(nx, self.entity.y, nz)
 
     def get_prompt(self) -> str:
         return f"[E] або [ЛКМ] Полювати на лисицю ({self.hp} HP)"
 
     def take_hit(self, damage: int):
+        SoundEffectsManager.play_fox_yelp()
         self.hp -= damage
         if self.hp <= 0:
             self.entity.enabled = False

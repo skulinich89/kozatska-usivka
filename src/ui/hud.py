@@ -2,6 +2,7 @@ import textwrap
 from ursina import Entity, Text, Button, color, camera, invoke, destroy, application, mouse, window
 from src.graphics.texture_factory import TextureFactory
 from src.core.player_state import PlayerState, ITEM_CATALOG, CRAFTING_RECIPES, COOKING_RECIPES, SKILL_LABELS
+from src.systems.sound_effects import SoundEffectsManager
 
 
 class GameHUD:
@@ -372,25 +373,101 @@ class GameHUD:
         self.pause_menu = Entity(
             parent=camera.ui,
             model="quad",
-            scale=(0.54, 0.46),
+            scale=(0.68, 0.78),
             position=(0, 0),
             texture=inv_tex,
             enabled=False,
         )
         Text(
             parent=self.pause_menu,
-            text="ПАУЗА — Козацька Усівка",
-            position=(0, 0.34),
+            text="ПАУЗА та АУДІО — Козацька Усівка",
+            position=(0, 0.42),
             origin=(0, 0),
-            scale=(1.8, 2.1),
+            scale=(1.35, 1.45),
             color=color.rgb(255, 215, 95),
         )
+
+        self._master_vol_label = Text(
+            parent=self.pause_menu,
+            text="",
+            position=(-0.38, 0.28),
+            origin=(-0.5, 0),
+            scale=(1.05, 1.15),
+            color=color.rgb(235, 240, 245),
+        )
+        b_m_minus = Button(
+            parent=self.pause_menu, text="-", text_color=color.black,
+            scale=(0.08, 0.08), position=(0.24, 0.28), color=color.rgb(225, 195, 130),
+            on_click=lambda: self._adjust_audio("master", -0.1),
+        )
+        b_m_minus.text_entity.color = color.black
+        b_m_plus = Button(
+            parent=self.pause_menu, text="+", text_color=color.black,
+            scale=(0.08, 0.08), position=(0.35, 0.28), color=color.rgb(165, 215, 155),
+            on_click=lambda: self._adjust_audio("master", 0.1),
+        )
+        b_m_plus.text_entity.color = color.black
+
+        self._sfx_vol_label = Text(
+            parent=self.pause_menu,
+            text="",
+            position=(-0.38, 0.16),
+            origin=(-0.5, 0),
+            scale=(1.05, 1.15),
+            color=color.rgb(235, 240, 245),
+        )
+        b_s_minus = Button(
+            parent=self.pause_menu, text="-", text_color=color.black,
+            scale=(0.08, 0.08), position=(0.24, 0.16), color=color.rgb(225, 195, 130),
+            on_click=lambda: self._adjust_audio("sfx", -0.1),
+        )
+        b_s_minus.text_entity.color = color.black
+        b_s_plus = Button(
+            parent=self.pause_menu, text="+", text_color=color.black,
+            scale=(0.08, 0.08), position=(0.35, 0.16), color=color.rgb(165, 215, 155),
+            on_click=lambda: self._adjust_audio("sfx", 0.1),
+        )
+        b_s_plus.text_entity.color = color.black
+
+        self._music_vol_label = Text(
+            parent=self.pause_menu,
+            text="",
+            position=(-0.38, 0.04),
+            origin=(-0.5, 0),
+            scale=(1.05, 1.15),
+            color=color.rgb(235, 240, 245),
+        )
+        self._music_checkbox_btn = Button(
+            parent=self.pause_menu,
+            text="X",
+            text_color=color.black,
+            scale=(0.065, 0.065),
+            position=(0.145, 0.04),
+            color=color.rgb(245, 245, 245),
+            on_click=self._toggle_music_checkbox,
+        )
+        if self._music_checkbox_btn.text_entity is not None:
+            self._music_checkbox_btn.text_entity.color = color.black
+        b_mu_minus = Button(
+            parent=self.pause_menu, text="-", text_color=color.black,
+            scale=(0.08, 0.08), position=(0.24, 0.04), color=color.rgb(225, 195, 130),
+            on_click=lambda: self._adjust_audio("music", -0.1),
+        )
+        b_mu_minus.text_entity.color = color.black
+        b_mu_plus = Button(
+            parent=self.pause_menu, text="+", text_color=color.black,
+            scale=(0.08, 0.08), position=(0.35, 0.04), color=color.rgb(165, 215, 155),
+            on_click=lambda: self._adjust_audio("music", 0.1),
+        )
+        b_mu_plus.text_entity.color = color.black
+        self._refresh_audio_labels()
+
         btn1 = Button(
             parent=self.pause_menu,
             text="Продовжити гру (Esc)",
             text_color=color.black,
-            scale=(0.76, 0.16),
-            position=(0, 0.10),
+            scale=(0.74, 0.095),
+            position=(0, -0.19),
             color=color.rgb(156, 208, 142),
             on_click=self.toggle_pause_menu,
         )
@@ -400,8 +477,8 @@ class GameHUD:
             parent=self.pause_menu,
             text="Повний екран (Alt+Enter)",
             text_color=color.black,
-            scale=(0.76, 0.16),
-            position=(0, -0.10),
+            scale=(0.74, 0.095),
+            position=(0, -0.30),
             color=color.rgb(152, 186, 228),
             on_click=self.toggle_fullscreen,
         )
@@ -411,8 +488,8 @@ class GameHUD:
             parent=self.pause_menu,
             text="Вийти з гри",
             text_color=color.black,
-            scale=(0.76, 0.16),
-            position=(0, -0.30),
+            scale=(0.74, 0.095),
+            position=(0, -0.41),
             color=color.rgb(228, 138, 138),
             on_click=application.quit,
         )
@@ -446,8 +523,37 @@ class GameHUD:
     def toggle_fullscreen(self):
         window.fullscreen = not window.fullscreen
 
+    def _refresh_audio_labels(self):
+        m_pct = int(round(SoundEffectsManager.master_volume * 100))
+        s_pct = int(round(SoundEffectsManager.sfx_volume * 100))
+        mu_pct = int(round(SoundEffectsManager.music_volume * 100))
+        self._master_vol_label.text = f"Загальна гучність: {m_pct}%"
+        self._sfx_vol_label.text = f"Гучність ефектів: {s_pct}%"
+        self._music_vol_label.text = f"Гучність музики: {mu_pct}%"
+        if hasattr(self, "_music_checkbox_btn") and self._music_checkbox_btn is not None:
+            chk_txt = "X" if SoundEffectsManager.music_enabled else " "
+            self._music_checkbox_btn.text = chk_txt
+            if self._music_checkbox_btn.text_entity is not None:
+                self._music_checkbox_btn.text = chk_txt
+                self._music_checkbox_btn.text_entity.color = color.black
+
+    def _adjust_audio(self, channel: str, delta: float):
+        if channel == "master":
+            SoundEffectsManager.set_volumes(master=SoundEffectsManager.master_volume + delta)
+        elif channel == "sfx":
+            SoundEffectsManager.set_volumes(sfx=SoundEffectsManager.sfx_volume + delta)
+        elif channel == "music":
+            SoundEffectsManager.set_volumes(music=SoundEffectsManager.music_volume + delta)
+        self._refresh_audio_labels()
+
+    def _toggle_music_checkbox(self):
+        SoundEffectsManager.set_volumes(music_enabled=not SoundEffectsManager.music_enabled)
+        self._refresh_audio_labels()
+
     def toggle_pause_menu(self):
         self.pause_menu.enabled = not self.pause_menu.enabled
+        if self.pause_menu.enabled:
+            self._refresh_audio_labels()
         self._sync_mouse_lock()
 
     def toggle_craft_menu(self):
