@@ -1,3 +1,4 @@
+from src.entities.church_complex import ChurchComplexEntity
 import random
 from panda3d.core import loadPrcFileData
 from ursina import Ursina, Entity, Vec3, color, held_keys, raycast, camera, time, Sky, window, mouse, distance
@@ -341,6 +342,7 @@ class CossackSlobodaApp:
         self._build_church(Vec3(30, 0, -11))
         OstrivFarmBuilder.build_wattle_yard(Vec3(32, 0, -9.5), width=22.0, depth=19.0, gate_width=3.2)
         self.bell_tower = ChurchBellTowerEntity(Vec3(39.5, 0, -11.5), self.event_bus)
+        self.church_complex = ChurchComplexEntity(Vec3(30, 0, -11), self.event_bus, self.player_state, self.time_manager)
         self.shadoof_well = ShadoofWellEntity(Vec3(24.5, 0, -5.5), self.event_bus, self.player_state)
 
         # 9. Хата Сотника Богуна на краю села позаду церкви (не біля поля і корівника) з тином та зброярнею біля стіни
@@ -522,7 +524,7 @@ class CossackSlobodaApp:
             ("Пастух Грицько", "Пастух", Vec3(-17.5, 0, 2), shepherd_cfg),
             ("Лісник Омелько", "Лісник", Vec3(136, 0, -21.5), forester_cfg),
             ("Сотник Богун", "Сотник", Vec3(54.5, 0, -22.8), sotnyk_cfg),
-            ("Панотець Онуфрій", "Священник", Vec3(30, 0, -6.1), priest_cfg),
+            ("Панотець Онуфрій", "Священник", Vec3(33.8, 0, -6.1), priest_cfg),
             ("Пан Ярема", "Землевласник", Vec3(13, 0, -14), lord_cfg),
         ]
         for name, role, pos, cfg in npc_specs:
@@ -577,12 +579,18 @@ class CossackSlobodaApp:
         ]
         # Невеликі пагорби у лісі
         hill_tex = TextureFactory.create_ground_texture("SUMMER")
+        hills_root = Entity(name="forest_hills_root")
         for hx, hz, sx, sy, sz in [
             (158.0, -78.0, 26.0, 4.2, 24.0),
             (215.0, -148.0, 34.0, 5.5, 30.0),
             (182.0, -225.0, 28.0, 3.8, 26.0),
         ]:
-            Entity(model="sphere", scale=(sx, sy, sz), position=(hx, -sy * 0.25, hz), texture=hill_tex)
+            Entity(parent=hills_root, model="sphere", scale=(sx, sy, sz), position=(hx, -sy * 0.25, hz), texture=hill_tex)
+        if hasattr(hills_root, "combine"):
+            try:
+                hills_root.combine()
+            except Exception:
+                pass
 
         # Збільшуємо кількість дерев у лісі в 3 рази та виключаємо потрапляння у воду (річка на Z=46, тримаємось поза [34..58])
         rng_forest = random.Random(2026)
@@ -660,13 +668,20 @@ class CossackSlobodaApp:
 
     def _on_season_changed(self, new_season: Season):
         is_winter = new_season == Season.WINTER
-        self.ground.texture = TextureFactory.create_ground_texture(new_season.name)
+        if not hasattr(self, "_season_ground_tex_cache"):
+            self._season_ground_tex_cache = {}
+        tex_key = new_season.name
+        if tex_key not in self._season_ground_tex_cache:
+            self._season_ground_tex_cache[tex_key] = TextureFactory.create_ground_texture(tex_key)
+        self.ground.texture = self._season_ground_tex_cache[tex_key]
         self.river.texture = self.river_winter_tex if is_winter else self.river_summer_tex
 
         for p in self.paths:
-            p.enabled = not is_winter
+            if p.enabled != (not is_winter):
+                p.enabled = not is_winter
         for drift in self.snow_drifts:
-            drift.enabled = is_winter
+            if drift.enabled != is_winter:
+                drift.enabled = is_winter
 
         self.event_bus.publish("NOTIFY", f"Настала пора року: {new_season.value}!")
 
@@ -827,27 +842,44 @@ class CossackSlobodaApp:
         best_target = None
         best_dist = 5.5
 
-        candidates: list[IInteractable] = []
-        candidates.extend(self.market_stalls)
-        candidates.extend([n for n in self.npcs if n.entity.enabled])
-        candidates.extend([w for w in self.wolves if w.entity.enabled])
-        candidates.extend([b for b in self.bandits if b.entity.enabled])
-        candidates.extend([h for h in self.hares if h.entity.enabled])
-        candidates.extend([fx for fx in self.foxes if fx.entity.enabled])
-        if self.granary_bank:
-            candidates.append(self.granary_bank)
-        if self.hay_barn:
-            candidates.append(self.hay_barn)
+        best_dist_sq = best_dist * best_dist
+        cx, cy, cz = cam_pos.x, cam_pos.y, cam_pos.z
+        fx_d, fy_d, fz_d = cam_fwd.x, cam_fwd.y, cam_fwd.z
 
-        for cand in candidates:
+        def _check_cand(cand: IInteractable) -> None:
+            nonlocal best_dist_sq, best_target
             ent = getattr(cand, "entity", cand)
-            pos = ent.position + Vec3(0, 1.0, 0)
-            vec = pos - cam_pos
-            d = vec.length()
-            if d <= best_dist and d > 0.01:
-                if cam_fwd.dot(vec.normalized()) >= 0.72:
-                    best_dist = d
+            if ent is None or not getattr(ent, "enabled", True):
+                return
+            px = ent.x - cx
+            py = (ent.y + 1.0) - cy
+            pz = ent.z - cz
+            if abs(px) > best_dist or abs(pz) > best_dist:
+                return
+            d_sq = px * px + py * py + pz * pz
+            if 0.0001 < d_sq <= best_dist_sq:
+                inv_len = 1.0 / (d_sq ** 0.5)
+                dot = (fx_d * px + fy_d * py + fz_d * pz) * inv_len
+                if dot >= 0.72:
+                    best_dist_sq = d_sq
                     best_target = cand
+
+        for stall in self.market_stalls:
+            _check_cand(stall)
+        for n in self.npcs:
+            _check_cand(n)
+        for w in self.wolves:
+            _check_cand(w)
+        for b in self.bandits:
+            _check_cand(b)
+        for h in self.hares:
+            _check_cand(h)
+        for fx in self.foxes:
+            _check_cand(fx)
+        if self.granary_bank:
+            _check_cand(self.granary_bank)
+        if self.hay_barn:
+            _check_cand(self.hay_barn)
 
         return best_target
 
@@ -912,9 +944,14 @@ class CossackSlobodaApp:
         for f_npc in self.fair_npcs:
             f_npc.entity.enabled = fair_open
 
+        px_e, pz_e = self.player.x, self.player.z
         for npc in self.npcs:
-            if npc.entity.enabled:
-                npc.update(dt)
+            ent = getattr(npc, "entity", None)
+            if ent is not None and ent.enabled:
+                dx = ent.x - px_e
+                dz = ent.z - pz_e
+                if (dx * dx + dz * dz) < 12250.0:  # ~110 м
+                    npc.update(dt)
         if self.milk_barrel:
             self.milk_barrel.update(dt)
         if self.cheese_press:
@@ -924,11 +961,26 @@ class CossackSlobodaApp:
         if self.bell_tower:
             self.bell_tower.update_bell(dt)
         for cow in self.cows:
-            cow.update(dt)
+            cent = getattr(cow, "entity", None)
+            if cent is not None and cent.enabled:
+                dx = cent.x - px_e
+                dz = cent.z - pz_e
+                if (dx * dx + dz * dz) < 8100.0:  # ~90 м
+                    cow.update(dt)
         for chicken in self.chickens:
-            chicken.update(dt, game_dt)
+            ch_ent = getattr(chicken, "entity", None)
+            if ch_ent is not None and ch_ent.enabled:
+                dx = ch_ent.x - px_e
+                dz = ch_ent.z - pz_e
+                if (dx * dx + dz * dz) < 8100.0:  # ~90 м
+                    chicken.update(dt, game_dt)
         for chick in self.chicks:
-            chick.update(dt, game_dt)
+            chk_ent = getattr(chick, "entity", None)
+            if chk_ent is not None and chk_ent.enabled:
+                dx = chk_ent.x - px_e
+                dz = chk_ent.z - pz_e
+                if (dx * dx + dz * dz) < 8100.0:  # ~90 м
+                    chick.update(dt, game_dt)
         for egg in self.coop_eggs:
             egg.update_incubation(game_dt)
         for gp in self.river_grass:
@@ -947,19 +999,31 @@ class CossackSlobodaApp:
             fl.update_regrowth(dt)
             if do_cull and not fl.is_felled:
                 # Distance Culling: рендеримо дерева лише в радіусі 195 м від гравця
-                fl.enabled = (abs(fl.x - p_pos_cull.x) < 195.0 and abs(fl.z - p_pos_cull.z) < 195.0)
+                should_enable = (abs(fl.x - p_pos_cull.x) < 195.0 and abs(fl.z - p_pos_cull.z) < 195.0)
+                if fl.enabled != should_enable:
+                    fl.enabled = should_enable
         for fe in self.forest_forage:
             fe.update_regrowth(dt)
         p_pos = self.player.position
+        px_now, pz_now = p_pos.x, p_pos.z
         for hare in self.hares:
-            if hare.entity.enabled and distance(hare.entity.position, p_pos) < 140:
-                hare.update(dt, p_pos)
+            if hare.entity.enabled:
+                dx = hare.entity.x - px_now
+                dz = hare.entity.z - pz_now
+                if (dx * dx + dz * dz) < 19600.0:  # 140^2
+                    hare.update(dt, p_pos)
         for fox in self.foxes:
-            if fox.entity.enabled and distance(fox.entity.position, p_pos) < 150:
-                fox.update(dt, p_pos)
+            if fox.entity.enabled:
+                dx = fox.entity.x - px_now
+                dz = fox.entity.z - pz_now
+                if (dx * dx + dz * dz) < 22500.0:  # 150^2
+                    fox.update(dt, p_pos)
         for wolf in self.wolves:
-            if wolf.entity.enabled and distance(wolf.entity.position, p_pos) < 160:
-                wolf.update(dt, p_pos)
+            if wolf.entity.enabled:
+                dx = wolf.entity.x - px_now
+                dz = wolf.entity.z - pz_now
+                if (dx * dx + dz * dz) < 25600.0:  # 160^2
+                    wolf.update(dt, p_pos)
         for bandit in self.bandits:
             if bandit.entity.enabled or bandit._respawn_timer > 0:
                 bandit.update(dt, p_pos)
@@ -968,15 +1032,25 @@ class CossackSlobodaApp:
         m = int((self.time_manager.hour_of_day - h) * 60)
         fair_status = "Ярмарок: ВІДЧИНЕНО" if fair_open else "Ярмарок: ЗАЧИНЕНО"
         ps = self.player_state
-        self.hud.status_text.text = (
-            f"{self.time_manager.current_season.value} | {h:02d}:{m:02d} | Таляри: {ps.talers} | {fair_status}\n"
+        inst_fps = (1.0 / safe_dt) if safe_dt > 0.0001 else 0.0
+        self._smooth_fps = inst_fps if not hasattr(self, "_smooth_fps") else (self._smooth_fps * 0.9 + inst_fps * 0.1)
+        fps_int = int(round(self._smooth_fps))
+        status_str = (
+            f"{self.time_manager.current_season.value} | {h:02d}:{m:02d} | FPS: {fps_int} | Таляри: {ps.talers} | {fair_status}\n"
             f"[Tab] Інвентар   [K] Крафт   [Коліщатко] Слот   [ЛКМ] Удар/Їжа   [E] Дія   [F] Рибалка"
         )
+        if getattr(self, "_last_status_str", None) != status_str:
+            self._last_status_str = status_str
+            self.hud.status_text.text = status_str
+
         w_name = ITEM_CATALOG[ps.equipped_weapon].name if ps.equipped_weapon in ITEM_CATALOG else "Руки"
-        self.hud.vitals_text.text = (
+        vitals_str = (
             f"HP: {int(ps.hp)}/{ps.max_hp} | Стаміна: {int(ps.stamina)}/{ps.max_stamina} | "
             f"Броня: {ps.armor} | Зброя: {w_name} (Урон {ps.attack_damage}) | Риболовля: {ps.fishing_skill}"
         )
+        if getattr(self, "_last_vitals_str", None) != vitals_str:
+            self._last_vitals_str = vitals_str
+            self.hud.vitals_text.text = vitals_str
 
         # Звуки при вході у загін із курми (кокання) та загін із коровами (мукання)
         if not hasattr(self, "_in_chicken_pen"):

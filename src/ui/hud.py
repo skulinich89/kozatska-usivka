@@ -487,7 +487,7 @@ class GameHUD:
 
         def _make_static_small_button(label: str, pos: tuple[float, float], sc: tuple[float, float], bg_col, handler):
             is_pm = label in ("+", "-")
-            pm_mult = 2.0 if is_pm else 1.0
+            pm_mult = 2.0 if is_pm else (2.0 if label.upper() == "X" else 1.0)
             b = Button(
                 parent=self._pause_audio_box,
                 text=label,
@@ -631,6 +631,7 @@ class GameHUD:
         if hasattr(self, "_music_checkbox_btn") and self._music_checkbox_btn is not None:
             chk_txt = "X" if SoundEffectsManager.music_enabled else " "
             self._music_checkbox_btn.text = chk_txt
+            _x_scale_synced = True
             if self._music_checkbox_btn.text_entity is not None:
                 self._music_checkbox_btn.text = chk_txt
                 self._music_checkbox_btn.text_entity.color = color.black
