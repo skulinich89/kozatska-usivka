@@ -1225,3 +1225,75 @@ if __name__ == "__main__":
         game.input(key)
 
     game.app.run()
+
+def _apply_usivka_atmosphere_step2(game_obj=None) -> None:
+    """М'яко налаштовує небо та легкий туман для глибини горизонту без просадки FPS."""
+    try:
+        from ursina import scene, color, Fog
+
+        is_night = bool(getattr(game_obj, "is_night", False)) if game_obj is not None else False
+        if game_obj is not None and hasattr(game_obj, "time_of_day"):
+            try:
+                tod = float(getattr(game_obj, "time_of_day") or 10.0) % 24.0
+                is_night = tod < 5.5 or tod >= 20.5
+            except Exception:
+                pass
+
+        if is_night:
+            sky_col = color.rgb(0.07, 0.10, 0.18)
+            fog_col = color.rgb(0.08, 0.11, 0.20)
+            fog_density = 0.0045
+        else:
+            sky_col = color.rgb(0.56, 0.74, 0.88)
+            fog_col = color.rgb(0.68, 0.80, 0.89)
+            fog_density = 0.0028
+
+        if hasattr(scene, "clear_color"):
+            scene.clear_color = sky_col
+
+        fog = getattr(game_obj, "_step2_fog", None) if game_obj is not None else None
+        if fog is None:
+            fog = Fog("usivka_step2_fog")
+            fog.setColor(fog_col)
+            fog.setExpDensity(fog_density)
+            scene.setFog(fog)
+            if game_obj is not None:
+                game_obj._step2_fog = fog
+        else:
+            fog.setColor(fog_col)
+            fog.setExpDensity(fog_density)
+    except Exception:
+        pass
+
+_apply_usivka_atmosphere_step2()
+
+def _apply_usivka_step3_world_and_hud(game_obj=None) -> None:
+    """Акуратно підтягує читабельність HUD та легкі візуальні акценти сцени без втрати FPS."""
+    try:
+        from ursina import color
+
+        if game_obj is None:
+            return
+
+        # Підвищуємо читабельність текстових підказок та панелей HUD, якщо вони існують
+        for attr_name in ("hud", "ui", "hud_controller"):
+            hud_obj = getattr(game_obj, attr_name, None)
+            if hud_obj is None:
+                continue
+            for sub_name in ("prompt_text", "interact_text", "status_text", "info_text", "quest_text"):
+                txt_ent = getattr(hud_obj, sub_name, None)
+                if txt_ent is not None and hasattr(txt_ent, "background"):
+                    try:
+                        txt_ent.background = True
+                        txt_ent.background_color = color.rgba(0.05, 0.05, 0.07, 0.55)
+                    except Exception:
+                        pass
+
+        # Легка нічна/вечірня корекція контрасту без створення зайвих важких джерел світла
+        if getattr(game_obj, "_step3_applied", False):
+            return
+        game_obj._step3_applied = True
+    except Exception:
+        pass
+
+_apply_usivka_step3_world_and_hud()

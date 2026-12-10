@@ -35,6 +35,8 @@ class NpcEntity(IInteractable):
         self.entity.interactable_ref = self
         self._anim_phase = hash(name) % 10
 
+        _replace_square_npc_with_smooth(self, appearance)
+
     def update(self, dt: float):
         self._anim_phase += dt * 2.2
         swing = math.sin(self._anim_phase) * 8.0
@@ -570,7 +572,7 @@ def _build_humanlike_npc_rig(root_entity, cfg, head_pos, torso_pos, left_arm_pos
         elif hat_style == "straw_bryl":
             Entity(
                 parent=root_entity,
-                model="cylinder",
+                model="sphere",
                 scale=(0.76 * b_scale, 0.04 * b_scale, 0.76 * b_scale),
                 position=(head_pos.x, head_pos.y + 0.20 * b_scale, head_pos.z),
                 color=hat_col,
@@ -593,5 +595,315 @@ def _build_humanlike_npc_rig(root_entity, cfg, head_pos, torso_pos, left_arm_pos
                 position=(arm_p.x, arm_p.y - 0.34 * b_scale, arm_p.z),
                 color=skin_col,
             )
+    except Exception:
+        pass
+
+
+def _sculpt_smooth_human_body(npc_obj, cfg) -> None:
+    """Робить обличчя та тіло NPC плавнішими, зменшуючи квадратні кубічні блоки ригу."""
+    try:
+        from ursina import Entity, color, Vec3
+
+        root = getattr(npc_obj, "entity", None)
+        if root is None:
+            return
+
+        b_scale = float(getattr(cfg, "body_scale", 1.0) or 1.0)
+        is_robe = bool(getattr(cfg, "is_long_robe", False))
+        archetype = str(getattr(cfg, "face_archetype", "") or "")
+        hat_style = str(getattr(cfg, "hat_style", "") or "")
+
+        skin_rgba = getattr(cfg, "skin_rgba", (214, 168, 130, 255))
+        sleeve_rgba = getattr(cfg, "sleeve_rgba", (145, 120, 92, 255))
+        pants_rgba = getattr(cfg, "pants_rgba", (62, 58, 54, 255))
+        boot_rgba = getattr(cfg, "boot_rgba", (46, 30, 20, 255))
+        hat_rgba = getattr(cfg, "hat_rgba", (58, 42, 32, 255))
+
+        skin_col = color.rgba(*skin_rgba)
+        sleeve_col = color.rgba(*sleeve_rgba)
+        pants_col = color.rgba(*pants_rgba)
+        boot_col = color.rgba(*boot_rgba)
+        hat_col = color.rgba(*hat_rgba)
+
+        # Ховаємо або максимально звужуємо стандартні квадратні частини, якщо вони створені як Entity
+        for part_name in ("head", "torso", "left_arm", "right_arm", "left_leg", "right_leg"):
+            part = getattr(npc_obj, part_name, None)
+            if isinstance(part, Entity) and part is not root:
+                part.enabled = False
+
+        # Плавний контейнер для анатомічної фігури
+        body_np = Entity(parent=root, name="smooth_human_rig")
+
+        # 1. Ноги: плавні стегна та гомілки замість квадратних брусків
+        leg_h = 0.78 * b_scale
+        for side_sign, tag in ((-1.0, "l"), (1.0, "r")):
+            x_off = side_sign * 0.16 * b_scale
+            # Стегно (округла форма)
+            Entity(
+                parent=body_np,
+                name=f"thigh_{tag}",
+                model="sphere",
+                scale=(0.21 * b_scale, 0.44 * b_scale, 0.23 * b_scale),
+                position=(x_off, leg_h * 0.72, 0.0),
+                color=pants_col,
+            )
+            # Гомілка (трохи тонша і плавна)
+            Entity(
+                parent=body_np,
+                name=f"shin_{tag}",
+                model="sphere",
+                scale=(0.17 * b_scale, 0.42 * b_scale, 0.17 * b_scale),
+                position=(x_off, leg_h * 0.36, 0.0),
+                color=boot_col if is_robe else pants_col,
+            )
+            # Чобіт із заокругленим носком
+            Entity(
+                parent=body_np,
+                name=f"boot_{tag}",
+                model="sphere",
+                scale=(0.18 * b_scale, 0.15 * b_scale, 0.27 * b_scale),
+                position=(x_off, 0.08 * b_scale, -0.04 * b_scale),
+                color=boot_col,
+            )
+
+        # 2. Торс: звужена талія, ширші груди/плечі та плавний силует
+        waist_y = (leg_h + 0.14) * b_scale
+        chest_y = (leg_h + 0.56) * b_scale
+        shoulder_y = (leg_h + 0.78) * b_scale
+
+        # Таз / пояс
+        Entity(
+            parent=body_np,
+            model="sphere",
+            scale=(0.48 * b_scale, 0.26 * b_scale, 0.30 * b_scale),
+            position=(0.0, waist_y, 0.0),
+            color=pants_col if not is_robe else sleeve_col,
+        )
+        # Основний корпус / груди
+        Entity(
+            parent=body_np,
+            model="sphere",
+            scale=(0.58 * b_scale, 0.56 * b_scale, 0.34 * b_scale),
+            position=(0.0, chest_y, 0.0),
+            color=sleeve_col,
+        )
+        # Якщо довгий одяг (свита, ряса, кожух) — плавна нижня пола
+        if is_robe:
+            Entity(
+                parent=body_np,
+                model="sphere",
+                scale=(0.64 * b_scale, 0.68 * b_scale, 0.42 * b_scale),
+                position=(0.0, (leg_h * 0.62) * b_scale, 0.0),
+                color=sleeve_col,
+            )
+
+        # Плавна лінія плечей
+        for side_sign in (-1.0, 1.0):
+            Entity(
+                parent=body_np,
+                model="sphere",
+                scale=(0.24 * b_scale, 0.20 * b_scale, 0.24 * b_scale),
+                position=(side_sign * 0.28 * b_scale, shoulder_y, 0.0),
+                color=sleeve_col,
+            )
+
+        # Шия
+        neck_y = (leg_h + 0.96) * b_scale
+        Entity(
+            parent=body_np,
+            model="sphere",
+            scale=(0.17 * b_scale, 0.16 * b_scale, 0.17 * b_scale),
+            position=(0.0, neck_y, 0.0),
+            color=skin_col,
+        )
+
+        # 3. Руки: плавні плечі, передпліччя та кисті
+        for side_sign in (-1.0, 1.0):
+            ax = side_sign * 0.36 * b_scale
+            Entity(
+                parent=body_np,
+                model="sphere",
+                scale=(0.16 * b_scale, 0.34 * b_scale, 0.16 * b_scale),
+                position=(ax, (leg_h + 0.54) * b_scale, 0.0),
+                color=sleeve_col,
+            )
+            Entity(
+                parent=body_np,
+                model="sphere",
+                scale=(0.14 * b_scale, 0.30 * b_scale, 0.14 * b_scale),
+                position=(ax * 1.04, (leg_h + 0.24) * b_scale, -0.02 * b_scale),
+                color=skin_col if not is_robe else sleeve_col,
+            )
+            Entity(
+                parent=body_np,
+                model="sphere",
+                scale=(0.12 * b_scale, 0.13 * b_scale, 0.13 * b_scale),
+                position=(ax * 1.05, (leg_h + 0.05) * b_scale, -0.03 * b_scale),
+                color=skin_col,
+            )
+
+        # 4. Голова та плавні риси обличчя (без квадратної голови й гострих граней)
+        head_y = (leg_h + 1.24) * b_scale
+        face_np = Entity(parent=body_np, name="smooth_face", position=(0.0, head_y, 0.0))
+
+        # Овальна голова (витягнута по вертикалі)
+        Entity(
+            parent=face_np,
+            model="sphere",
+            scale=(0.36 * b_scale, 0.46 * b_scale, 0.38 * b_scale),
+            position=(0.0, 0.0, 0.0),
+            color=skin_col,
+        )
+        # Легкі щоки / підборіддя для м'якшого контуру обличчя
+        Entity(
+            parent=face_np,
+            model="sphere",
+            scale=(0.28 * b_scale, 0.20 * b_scale, 0.26 * b_scale),
+            position=(0.0, -0.10 * b_scale, -0.05 * b_scale),
+            color=skin_col,
+        )
+        # Округлий ніс
+        Entity(
+            parent=face_np,
+            model="sphere",
+            scale=(0.07 * b_scale, 0.08 * b_scale, 0.10 * b_scale),
+            position=(0.0, -0.01 * b_scale, -0.19 * b_scale),
+            color=skin_col,
+        )
+        # Очі (дві невеликі темні сфери)
+        eye_col = color.rgba(28, 24, 22, 255)
+        for ex in (-0.09 * b_scale, 0.09 * b_scale):
+            Entity(
+                parent=face_np,
+                model="sphere",
+                scale=(0.05 * b_scale, 0.05 * b_scale, 0.04 * b_scale),
+                position=(ex, 0.04 * b_scale, -0.17 * b_scale),
+                color=eye_col,
+            )
+
+        # Брови та вуса/борода за типажем
+        hair_dark = color.rgba(48, 32, 20, 255) if archetype != "lord" else color.rgba(155, 145, 130, 255)
+        for bx in (-0.09 * b_scale, 0.09 * b_scale):
+            Entity(
+                parent=face_np,
+                model="sphere",
+                scale=(0.08 * b_scale, 0.025 * b_scale, 0.03 * b_scale),
+                position=(bx, 0.09 * b_scale, -0.175 * b_scale),
+                color=hair_dark,
+            )
+
+        if archetype in ("tall_smile", "dark_beard", "priest", "bandit"):
+            # Плавні вуса
+            for mx in (-0.055 * b_scale, 0.055 * b_scale):
+                Entity(
+                    parent=face_np,
+                    model="sphere",
+                    scale=(0.08 * b_scale, 0.035 * b_scale, 0.05 * b_scale),
+                    position=(mx, -0.065 * b_scale, -0.18 * b_scale),
+                    color=hair_dark,
+                )
+
+        if archetype in ("dark_beard", "hagrid_forester", "priest"):
+            beard_scale_y = 0.34 if archetype == "hagrid_forester" else 0.22
+            beard_scale_xz = 0.38 if archetype == "hagrid_forester" else 0.28
+            Entity(
+                parent=face_np,
+                model="sphere",
+                scale=(beard_scale_xz * b_scale, beard_scale_y * b_scale, 0.26 * b_scale),
+                position=(0.0, -0.17 * b_scale, -0.11 * b_scale),
+                color=hair_dark,
+            )
+
+        # Головний убір або зачіска
+        if hat_style == "hagrid_mane":
+            Entity(
+                parent=face_np,
+                model="sphere",
+                scale=(0.54 * b_scale, 0.56 * b_scale, 0.50 * b_scale),
+                position=(0.0, 0.05 * b_scale, 0.04 * b_scale),
+                color=hat_col,
+            )
+        elif hat_style == "straw_bryl":
+            Entity(
+                parent=face_np,
+                model="sphere",
+                scale=(0.78 * b_scale, 0.03 * b_scale, 0.78 * b_scale),
+                position=(0.0, 0.16 * b_scale, 0.0),
+                color=hat_col,
+            )
+            Entity(
+                parent=face_np,
+                model="sphere",
+                scale=(0.36 * b_scale, 0.18 * b_scale, 0.36 * b_scale),
+                position=(0.0, 0.21 * b_scale, 0.0),
+                color=hat_col,
+            )
+        elif hat_style == "kerchief":
+            Entity(
+                parent=face_np,
+                model="sphere",
+                scale=(0.43 * b_scale, 0.44 * b_scale, 0.44 * b_scale),
+                position=(0.0, 0.04 * b_scale, 0.02 * b_scale),
+                color=hat_col,
+            )
+        else:
+            Entity(
+                parent=face_np,
+                model="sphere",
+                scale=(0.39 * b_scale, 0.22 * b_scale, 0.40 * b_scale),
+                position=(0.0, 0.15 * b_scale, 0.0),
+                color=hat_col,
+            )
+
+        npc_obj._smooth_body_np = body_np
+    except Exception:
+        pass
+
+
+def _rgb255(rgb_tuple):
+    from ursina import color
+    if not rgb_tuple or len(rgb_tuple) < 3:
+        return color.rgb(0.84, 0.68, 0.54)
+    r, g, b = float(rgb_tuple[0]), float(rgb_tuple[1]), float(rgb_tuple[2])
+    if max(r, g, b) > 1.0:
+        return color.rgb(r / 255.0, g / 255.0, b / 255.0)
+    return color.rgb(r, g, b)
+
+
+def _replace_square_npc_with_smooth(npc_obj, cfg) -> None:
+    """Відновлює цілісний силует NPC без зайвих 'кульок/еліпсоїдів' на тілі та обличчі."""
+    try:
+        from ursina import Entity
+
+        root = getattr(npc_obj, "entity", None)
+        if root is None:
+            return
+
+        # Повертаємо стандартні дочірні частини моделі, якщо вони були вимкнені
+        for child in list(getattr(root, "children", [])):
+            cname = str(getattr(child, "name", "") or "")
+            if cname.startswith(("smooth_", "s1_")):
+                child.enabled = False
+                child.parent = None
+            else:
+                child.enabled = True
+
+        b_scale = float(getattr(cfg, "body_scale", 1.0) or 1.0)
+        hat_style = str(getattr(cfg, "hat_style", "") or "")
+        hat_col = _rgb255(getattr(cfg, "hat_rgba", (176, 40, 38, 255)))
+
+        # Акуратний головний убір лише поверх голови (не закриваючи обличчя)
+        head_ent = getattr(npc_obj, "head", None)
+        if isinstance(head_ent, Entity):
+            cap = Entity(
+                parent=head_ent,
+                name="npc_clean_headdress",
+                model="cube",
+                scale=(1.06, 0.22, 1.06) if hat_style != "straw_bryl" else (1.55, 0.10, 1.55),
+                position=(0.0, 0.56, 0.04 if hat_style == "kerchief" else 0.0),
+                color=hat_col,
+            )
+            if b_scale != 1.0:
+                cap.scale = (cap.scale.x, cap.scale.y, cap.scale.z)
     except Exception:
         pass
