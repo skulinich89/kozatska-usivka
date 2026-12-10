@@ -40,8 +40,26 @@ class NpcEntity(IInteractable):
     def update(self, dt: float):
         self._anim_phase += dt * 2.2
         swing = math.sin(self._anim_phase) * 8.0
-        self.limbs["left_arm"].rotation_x = swing
-        self.limbs["right_arm"].rotation_x = -swing
+        try:
+            _limb = self.limbs.get("left_arm") if isinstance(getattr(self, 'limbs', None), dict) else None
+            if _limb is not None and getattr(_limb, 'enabled', False):
+                _limb.rotation_x = swing if '.rotation_x' in stmt else getattr(_limb, 'rotation_x', 0)
+                if '.rotation_y' in stmt:
+                    _limb.rotation_y = swing
+                if '.rotation_z' in stmt:
+                    _limb.rotation_z = swing
+        except Exception:
+            pass
+        try:
+            _limb = self.limbs.get("right_arm") if isinstance(getattr(self, 'limbs', None), dict) else None
+            if _limb is not None and getattr(_limb, 'enabled', False):
+                _limb.rotation_x = -swing if '.rotation_x' in stmt else getattr(_limb, 'rotation_x', 0)
+                if '.rotation_y' in stmt:
+                    _limb.rotation_y = -swing
+                if '.rotation_z' in stmt:
+                    _limb.rotation_z = -swing
+        except Exception:
+            pass
 
     def get_prompt(self) -> str:
         return f"[E] Поговорити з {self.name} ({self.role})"
@@ -360,8 +378,26 @@ class BanditEntity(IInteractable):
             self.entity.position = Vec3(nx, 0, nz)
             swing = math.sin(self._angle * 6.0) * 16.0
 
-        self.limbs["left_arm"].rotation_x = swing
-        self.limbs["right_arm"].rotation_x = -swing
+        try:
+            _limb = self.limbs.get("left_arm") if isinstance(getattr(self, 'limbs', None), dict) else None
+            if _limb is not None and getattr(_limb, 'enabled', False):
+                _limb.rotation_x = swing if '.rotation_x' in stmt else getattr(_limb, 'rotation_x', 0)
+                if '.rotation_y' in stmt:
+                    _limb.rotation_y = swing
+                if '.rotation_z' in stmt:
+                    _limb.rotation_z = swing
+        except Exception:
+            pass
+        try:
+            _limb = self.limbs.get("right_arm") if isinstance(getattr(self, 'limbs', None), dict) else None
+            if _limb is not None and getattr(_limb, 'enabled', False):
+                _limb.rotation_x = -swing if '.rotation_x' in stmt else getattr(_limb, 'rotation_x', 0)
+                if '.rotation_y' in stmt:
+                    _limb.rotation_y = -swing
+                if '.rotation_z' in stmt:
+                    _limb.rotation_z = -swing
+        except Exception:
+            pass
 
     def get_prompt(self) -> str:
         return f"[E] Битися з розбійником ({self.hp} HP)"
@@ -860,6 +896,9 @@ def _sculpt_smooth_human_body(npc_obj, cfg) -> None:
         pass
 
 
+_NPC_TEX_CACHE = {}
+
+
 def _rgb255(rgb_tuple):
     from ursina import color
     if not rgb_tuple or len(rgb_tuple) < 3:
@@ -870,40 +909,460 @@ def _rgb255(rgb_tuple):
     return color.rgb(r, g, b)
 
 
-def _replace_square_npc_with_smooth(npc_obj, cfg) -> None:
-    """Відновлює цілісний силует NPC без зайвих 'кульок/еліпсоїдів' на тілі та обличчі."""
+def _is_bogun_character(npc_obj, cfg) -> bool:
+    parts = [
+        getattr(npc_obj, "name", ""),
+        getattr(npc_obj, "npc_name", ""),
+        getattr(npc_obj, "title", ""),
+        getattr(npc_obj, "role", ""),
+        getattr(cfg, "name", ""),
+        getattr(cfg, "role", ""),
+        getattr(cfg, "title", ""),
+    ]
+    joined = " ".join(str(p or "") for p in parts).lower()
+    return ("богун" in joined) or ("bogun" in joined) or ("сотник" in joined)
+
+
+def _safe_hide_entity(ent) -> None:
+    if ent is None:
+        return
     try:
+        ent.enabled = False
+        ent.visible = False
+    except Exception:
+        pass
+
+
+def _attach_bogun_musket_and_strap(rig) -> None:
+    if rig is None:
+        return
+    from ursina import Entity, color
+
+    c_walnut = color.rgb(0.26, 0.14, 0.08)
+    c_walnut_dark = color.rgb(0.19, 0.10, 0.06)
+    c_steel = color.rgb(0.25, 0.27, 0.30)
+    c_lock_iron = color.rgb(0.18, 0.19, 0.21)
+    c_leather = color.rgb(0.32, 0.17, 0.09)
+    c_buckle = color.rgb(0.72, 0.54, 0.14)
+
+    # Діагональний мушкет за спиною (поверх жупана, зліва внизу -> справа вгору за плече)
+    musket = Entity(parent=rig, name="bogun_musket_17c", position=(0.04, 1.44, -0.24), rotation=(0.0, 0.0, -34.0))
+
+    # Довгий матовий сталевий ствол (XVII ст.)
+    Entity(parent=musket, name="bogun_musket_barrel", model="cube", position=(0.0, 0.24, -0.02), scale=(0.036, 1.12, 0.036), color=c_steel)
+    Entity(parent=musket, name="bogun_musket_muzzle_band", model="cube", position=(0.0, 0.76, -0.02), scale=(0.046, 0.045, 0.046), color=c_lock_iron)
+    Entity(parent=musket, name="bogun_musket_sight", model="cube", position=(0.0, 0.79, -0.042), scale=(0.016, 0.025, 0.016), color=c_lock_iron)
+
+    # Дерев'яне ложе та приклад з темного горіха
+    Entity(parent=musket, name="bogun_musket_forend", model="cube", position=(0.0, 0.10, 0.005), scale=(0.052, 0.84, 0.056), color=c_walnut)
+    Entity(parent=musket, name="bogun_musket_stock", model="cube", position=(0.0, -0.44, 0.015), scale=(0.068, 0.36, 0.095), rotation=(0.0, 0.0, -8.0), color=c_walnut_dark)
+    Entity(parent=musket, name="bogun_musket_buttplate", model="cube", position=(-0.025, -0.61, 0.015), scale=(0.072, 0.04, 0.105), rotation=(0.0, 0.0, -8.0), color=c_lock_iron)
+
+    # Характерний ґнотовий / ранній замковий механізм XVII ст.
+    Entity(parent=musket, name="bogun_musket_lockplate", model="cube", position=(0.0, -0.14, -0.032), scale=(0.035, 0.16, 0.022), color=c_lock_iron)
+    Entity(parent=musket, name="bogun_musket_serpentine", model="cube", position=(0.015, -0.17, -0.046), scale=(0.022, 0.11, 0.024), rotation=(0.0, 0.0, 22.0), color=c_lock_iron)
+    Entity(parent=musket, name="bogun_musket_trigger_guard", model="cube", position=(0.0, -0.22, -0.045), scale=(0.024, 0.09, 0.032), color=c_buckle)
+
+    # Широкий шкіряний плечовий ремінь поверх жупана (через ліве плече і груди)
+    strap_back = Entity(parent=rig, name="bogun_musket_strap_back", model="cube", position=(-0.02, 1.46, -0.195), scale=(0.068, 0.72, 0.022), rotation=(0.0, 0.0, -34.0), color=c_leather)
+    strap_shoulder = Entity(parent=rig, name="bogun_musket_strap_shoulder", model="cube", position=(-0.18, 1.73, 0.0), scale=(0.072, 0.024, 0.38), color=c_leather)
+    strap_front = Entity(parent=rig, name="bogun_musket_strap_front", model="cube", position=(0.02, 1.46, 0.192), scale=(0.068, 0.74, 0.022), rotation=(0.0, 0.0, 34.0), color=c_leather)
+    Entity(parent=rig, name="bogun_musket_strap_buckle", model="cube", position=(0.08, 1.37, 0.206), scale=(0.082, 0.055, 0.026), rotation=(0.0, 0.0, 34.0), color=c_buckle)
+    _ = strap_back, strap_shoulder, strap_front
+
+
+def _build_authentic_bogun_rig(npc_obj, parent_entity) -> None:
+    if parent_entity is None:
+        return
+    from ursina import Entity, color
+
+    for child in list(getattr(parent_entity, "children", [])):
+        cname = str(getattr(child, "name", "") or "")
+        if cname != "interaction_trigger" and getattr(child, "is_hud", False) is False:
+            _safe_hide_entity(child)
+
+    prev_rig = getattr(npc_obj, "_bogun_17c_rig", None)
+    if prev_rig is not None:
+        _safe_hide_entity(prev_rig)
+
+    ps = getattr(parent_entity, "scale", (1, 1, 1))
+    sx_parent = float(getattr(ps, "x", ps[0] if len(ps) > 0 else 1.0) or 1.0)
+    sy_parent = float(getattr(ps, "y", ps[1] if len(ps) > 1 else 1.0) or 1.0)
+    sz_parent = float(getattr(ps, "z", ps[2] if len(ps) > 2 else 1.0) or 1.0)
+    comp_scale = (
+        1.0 / sx_parent if abs(sx_parent) > 1e-4 else 1.0,
+        1.0 / sy_parent if abs(sy_parent) > 1e-4 else 1.0,
+        1.0 / sz_parent if abs(sz_parent) > 1e-4 else 1.0,
+    )
+
+    c_crimson = color.rgb(0.62, 0.06, 0.10)
+    c_burgundy = color.rgb(0.46, 0.04, 0.07)
+    c_gold = color.rgb(0.86, 0.68, 0.14)
+    c_brass = color.rgb(0.74, 0.55, 0.14)
+    c_skin = color.rgb(0.86, 0.63, 0.47)
+    c_blue = color.rgb(0.12, 0.22, 0.52)
+    c_boots = color.rgb(0.24, 0.11, 0.07)
+    c_fur = color.rgb(0.13, 0.10, 0.09)
+    c_feather = color.rgb(0.84, 0.80, 0.74)
+    c_quill = color.rgb(0.56, 0.52, 0.46)
+    c_mustache = color.rgb(0.08, 0.06, 0.05)
+
+    rig = Entity(parent=parent_entity, name="bogun_17c_rig", scale=comp_scale, rotation=(0.0, 180.0, 0.0))
+    setattr(npc_obj, "_bogun_17c_rig", rig)
+
+    left_leg_pivot = Entity(parent=rig, name="bogun_left_leg_pivot", position=(-0.15, 0.62, 0.0))
+    right_leg_pivot = Entity(parent=rig, name="bogun_right_leg_pivot", position=(0.15, 0.62, 0.0))
+
+    Entity(parent=left_leg_pivot, name="bogun_sharovary_l", model="cube", position=(0.0, -0.26, 0.0), scale=(0.20, 0.52, 0.23), color=c_blue)
+    Entity(parent=left_leg_pivot, name="bogun_boot_l", model="cube", position=(0.0, -0.54, 0.03), scale=(0.18, 0.16, 0.24), color=c_boots)
+
+    Entity(parent=right_leg_pivot, name="bogun_sharovary_r", model="cube", position=(0.0, -0.26, 0.0), scale=(0.20, 0.52, 0.23), color=c_blue)
+    Entity(parent=right_leg_pivot, name="bogun_boot_r", model="cube", position=(0.0, -0.54, 0.03), scale=(0.18, 0.16, 0.24), color=c_boots)
+
+    torso = Entity(parent=rig, name="bogun_torso", position=(0.0, 1.46, 0.0))
+    Entity(parent=torso, name="bogun_zhupan_upper", model="cube", position=(0.0, 0.0, 0.0), scale=(0.52, 0.48, 0.34), color=c_crimson)
+    for idx in range(6):
+        Entity(parent=torso, name=f"bogun_clasp_{idx}", model="cube", position=(0.0, 0.15 - idx * 0.055, 0.178), scale=(0.08, 0.022, 0.022), color=c_gold)
+
+    Entity(parent=rig, name="bogun_sash", model="cube", position=(0.0, 1.19, 0.0), scale=(0.57, 0.12, 0.38), color=c_gold)
+    Entity(parent=rig, name="bogun_sash_tail", model="cube", position=(0.09, 0.90, 0.195), scale=(0.11, 0.44, 0.036), rotation=(0.0, 0.0, -5.0), color=c_gold)
+
+    Entity(parent=rig, name="bogun_zhupan_skirt_mid", model="cube", position=(0.0, 0.91, 0.0), scale=(0.60, 0.40, 0.41), color=c_crimson)
+    Entity(parent=rig, name="bogun_zhupan_skirt_hem", model="cube", position=(0.0, 0.63, 0.0), scale=(0.66, 0.34, 0.45), color=c_burgundy)
+
+    left_arm_pivot = Entity(parent=rig, name="bogun_left_arm_pivot", position=(-0.34, 1.68, 0.0))
+    right_arm_pivot = Entity(parent=rig, name="bogun_right_arm_pivot", position=(0.34, 1.68, 0.0))
+
+    for pivot, side in ((left_arm_pivot, "left"), (right_arm_pivot, "right")):
+        Entity(parent=pivot, name=f"bogun_sleeve_{side}", model="cube", position=(0.0, -0.28, 0.0), scale=(0.145, 0.56, 0.18), color=c_crimson)
+        Entity(parent=pivot, name=f"bogun_cuff_{side}", model="cube", position=(0.0, -0.56, 0.0), scale=(0.155, 0.04, 0.19), color=c_gold)
+        Entity(parent=pivot, name=f"bogun_hand_{side}", model="cube", position=(0.0, -0.64, 0.0), scale=(0.115, 0.11, 0.115), color=c_skin)
+
+    Entity(parent=rig, name="bogun_collar", model="cube", position=(0.0, 1.76, 0.0), scale=(0.20, 0.12, 0.20), color=c_crimson)
+    Entity(parent=rig, name="bogun_collar_trim", model="cube", position=(0.0, 1.76, 0.105), scale=(0.21, 0.12, 0.028), color=c_gold)
+    Entity(parent=rig, name="bogun_neck", model="cube", position=(0.0, 1.86, 0.0), scale=(0.16, 0.13, 0.16), color=c_skin)
+
+    head = Entity(parent=rig, name="bogun_head", position=(0.0, 2.08, 0.0), scale=(1.0, 1.0, 1.0))
+    Entity(parent=head, name="bogun_head_mesh", model="cube", position=(0.0, 0.0, 0.0), scale=(0.34, 0.34, 0.32), color=c_skin)
+
+    for ex in (-0.08, 0.08):
+        Entity(parent=head, name="bogun_eye", model="cube", position=(ex, 0.05, 0.165), scale=(0.048, 0.026, 0.015), color=color.rgb(0.10, 0.10, 0.14))
+        Entity(parent=head, name="bogun_brow", model="cube", position=(ex, 0.095, 0.165), scale=(0.056, 0.022, 0.015), color=c_mustache)
+
+    Entity(parent=head, name="bogun_mustache_base", model="cube", position=(0.0, -0.055, 0.172), scale=(0.24, 0.045, 0.035), color=c_mustache)
+    for sign, label in ((-1.0, "left"), (1.0, "right")):
+        Entity(
+            parent=head,
+            name=f"bogun_mustache_mid_{label}",
+            model="cube",
+            position=(sign * 0.115, -0.17, 0.175),
+            scale=(0.052, 0.24, 0.035),
+            rotation=(0.0, 0.0, sign * 15.0),
+            color=c_mustache,
+        )
+        Entity(
+            parent=head,
+            name=f"bogun_mustache_tip_{label}",
+            model="cube",
+            position=(sign * 0.16, -0.32, 0.168),
+            scale=(0.042, 0.22, 0.032),
+            rotation=(0.0, 0.0, sign * 26.0),
+            color=c_mustache,
+        )
+
+    Entity(parent=head, name="bogun_hat_fur", model="cube", position=(0.0, 0.21, 0.0), scale=(0.42, 0.19, 0.40), color=c_fur)
+    Entity(parent=head, name="bogun_hat_crown", model="cube", position=(0.0, 0.34, -0.02), scale=(0.35, 0.14, 0.33), rotation=(-10.0, 0.0, 0.0), color=c_burgundy)
+    Entity(parent=head, name="bogun_hat_agraf", model="cube", position=(0.18, 0.23, 0.11), scale=(0.075, 0.085, 0.055), color=c_brass)
+    Entity(parent=head, name="bogun_hat_feather_stem", model="cube", position=(0.22, 0.44, 0.09), scale=(0.028, 0.38, 0.022), rotation=(-14.0, 0.0, -14.0), color=c_quill)
+    Entity(parent=head, name="bogun_hat_feather_vane_low", model="cube", position=(0.25, 0.41, 0.095), scale=(0.09, 0.28, 0.018), rotation=(-12.0, 0.0, -12.0), color=c_feather)
+    Entity(parent=head, name="bogun_hat_feather_vane_top", model="cube", position=(0.31, 0.64, 0.05), scale=(0.075, 0.26, 0.018), rotation=(-26.0, 0.0, -22.0), color=c_feather)
+
+    saber = Entity(parent=rig, name="bogun_saber_assembly", position=(-0.36, 0.90, -0.05), rotation=(24.0, -16.0, 10.0))
+    Entity(parent=saber, name="bogun_saber_grip", model="cube", position=(0.0, 0.24, 0.03), scale=(0.038, 0.14, 0.048), rotation=(0.0, 0.0, -6.0), color=c_brass)
+    Entity(parent=saber, name="bogun_saber_guard", model="cube", position=(0.0, 0.16, 0.03), scale=(0.16, 0.034, 0.054), color=c_gold)
+    Entity(parent=saber, name="bogun_saber_mouth_mount", model="cube", position=(0.0, 0.10, 0.01), scale=(0.05, 0.08, 0.07), color=c_brass)
+    Entity(parent=saber, name="bogun_scabbard_upper", model="cube", position=(0.0, -0.16, -0.02), scale=(0.038, 0.44, 0.058), rotation=(6.0, 0.0, 0.0), color=color.rgb(0.13, 0.12, 0.12))
+    Entity(parent=saber, name="bogun_scabbard_lower", model="cube", position=(-0.02, -0.42, -0.06), scale=(0.035, 0.30, 0.055), rotation=(14.0, 0.0, 0.0), color=color.rgb(0.13, 0.12, 0.12))
+    Entity(parent=saber, name="bogun_scabbard_band_1", model="cube", position=(0.0, -0.02, -0.01), scale=(0.044, 0.034, 0.064), color=c_gold)
+    Entity(parent=saber, name="bogun_scabbard_band_2", model="cube", position=(-0.01, -0.22, -0.03), scale=(0.042, 0.034, 0.062), color=c_gold)
+    Entity(parent=saber, name="bogun_scabbard_tip", model="cube", position=(-0.03, -0.54, -0.08), scale=(0.038, 0.085, 0.058), color=c_brass)
+
+    _attach_bogun_musket_and_strap(rig)
+
+    limbs = getattr(npc_obj, "limbs", None)
+    if isinstance(limbs, dict):
+        limbs["left_arm"] = left_arm_pivot
+        limbs["right_arm"] = right_arm_pivot
+        limbs["left_leg"] = left_leg_pivot
+        limbs["right_leg"] = right_leg_pivot
+        limbs["head"] = head
+        limbs["torso"] = torso
+
+def _replace_square_npc_with_smooth(npc_obj, cfg) -> None:
+    """Будує стабільну, чітко видиму фігуру NPC зі збалансованими пропорціями."""
+    try:
+        if _is_bogun_character(npc_obj, cfg):
+            _build_authentic_bogun_rig(npc_obj, getattr(npc_obj, "entity", npc_obj))
+            return
         from ursina import Entity
 
         root = getattr(npc_obj, "entity", None)
         if root is None:
             return
 
-        # Повертаємо стандартні дочірні частини моделі, якщо вони були вимкнені
         for child in list(getattr(root, "children", [])):
-            cname = str(getattr(child, "name", "") or "")
-            if cname.startswith(("smooth_", "s1_")):
-                child.enabled = False
-                child.parent = None
-            else:
-                child.enabled = True
+            child.enabled = False
+            child.parent = None
 
         b_scale = float(getattr(cfg, "body_scale", 1.0) or 1.0)
+        is_robe = bool(getattr(cfg, "is_long_robe", False))
+        archetype = str(getattr(cfg, "face_archetype", "") or "")
         hat_style = str(getattr(cfg, "hat_style", "") or "")
-        hat_col = _rgb255(getattr(cfg, "hat_rgba", (176, 40, 38, 255)))
+        has_saber = bool(getattr(cfg, "has_belt_saber", False))
 
-        # Акуратний головний убір лише поверх голови (не закриваючи обличчя)
-        head_ent = getattr(npc_obj, "head", None)
-        if isinstance(head_ent, Entity):
-            cap = Entity(
-                parent=head_ent,
-                name="npc_clean_headdress",
+        skin_col = _rgb255(getattr(cfg, "skin_rgba", (218, 172, 134, 255)))
+        shirt_col = _rgb255(getattr(cfg, "sleeve_rgba", (236, 228, 212, 255)))
+        pants_col = _rgb255(getattr(cfg, "pants_rgba", (52, 62, 88, 255)))
+        boot_col = _rgb255(getattr(cfg, "boot_rgba", (48, 30, 18, 255)))
+        hat_col = _rgb255(getattr(cfg, "hat_rgba", (175, 42, 42, 255)))
+        belt_col = _rgb255((132, 80, 32))
+        emb_col = _rgb255((172, 36, 38)) if archetype in ("tall_smile", "woman_young") else _rgb255((52, 46, 74))
+        beads_col = _rgb255((190, 38, 36))
+
+        rig = Entity(parent=root, name="stable_human_rig_v1", scale=b_scale)
+
+        # Ноги та чоботи або довга спідниця/ряса
+        if is_robe:
+            Entity(
+                parent=rig,
+                name="npc_robe",
                 model="cube",
-                scale=(1.06, 0.22, 1.06) if hat_style != "straw_bryl" else (1.55, 0.10, 1.55),
-                position=(0.0, 0.56, 0.04 if hat_style == "kerchief" else 0.0),
+                scale=(0.44, 0.76, 0.30),
+                position=(0.0, 0.46, 0.0),
+                color=pants_col if hat_style == "kerchief" else shirt_col,
+            )
+            for sx in (-0.11, 0.11):
+                Entity(
+                    parent=rig,
+                    name="npc_boot_robe",
+                    model="cube",
+                    scale=(0.11, 0.12, 0.20),
+                    position=(sx, 0.06, -0.02),
+                    color=boot_col,
+                )
+        else:
+            for sx in (-0.11, 0.11):
+                Entity(
+                    parent=rig,
+                    name="npc_leg",
+                    model="cube",
+                    scale=(0.13, 0.66, 0.15),
+                    position=(sx, 0.43, 0.0),
+                    color=pants_col,
+                )
+                Entity(
+                    parent=rig,
+                    name="npc_boot",
+                    model="cube",
+                    scale=(0.135, 0.14, 0.22),
+                    position=(sx, 0.07, -0.03),
+                    color=boot_col,
+                )
+
+        # Пояс та торс
+        Entity(
+            parent=rig,
+            name="npc_belt",
+            model="cube",
+            scale=(0.43, 0.08, 0.24),
+            position=(0.0, 0.84, 0.0),
+            color=belt_col,
+        )
+        Entity(
+            parent=rig,
+            name="npc_torso",
+            model="cube",
+            scale=(0.44, 0.52, 0.24),
+            position=(0.0, 1.14, 0.0),
+            color=shirt_col,
+        )
+
+        # Вишивка / оздоблення на грудях
+        for ex in (-0.06, 0.06):
+            Entity(
+                parent=rig,
+                name="npc_embroidery",
+                model="cube",
+                scale=(0.025, 0.34, 0.02),
+                position=(ex, 1.16, -0.125),
+                color=emb_col,
+            )
+
+        if hat_style == "kerchief" or archetype == "woman_young":
+            for bx in (-0.06, 0.0, 0.06):
+                Entity(
+                    parent=rig,
+                    name="npc_beads",
+                    model="sphere",
+                    scale=(0.042, 0.042, 0.042),
+                    position=(bx, 1.34 - abs(bx) * 0.3, -0.13),
+                    color=beads_col,
+                )
+
+        if has_saber:
+            Entity(
+                parent=rig,
+                name="npc_saber",
+                model="cube",
+                scale=(0.025, 0.03, 0.78),
+                position=(0.24, 0.76, -0.14),
+                rotation=(22, 10, 0),
+                color=_rgb255((195, 200, 210)),
+            )
+
+        # Руки та кисті
+        for sx in (-0.28, 0.28):
+            Entity(
+                parent=rig,
+                name="npc_arm",
+                model="cube",
+                scale=(0.11, 0.48, 0.12),
+                position=(sx, 1.12, 0.0),
+                color=shirt_col,
+            )
+            Entity(
+                parent=rig,
+                name="npc_hand",
+                model="sphere",
+                scale=(0.085, 0.095, 0.085),
+                position=(sx, 0.84, -0.01),
+                color=skin_col,
+            )
+
+        # Шия
+        Entity(
+            parent=rig,
+            name="npc_neck",
+            model="cube",
+            scale=(0.12, 0.12, 0.12),
+            position=(0.0, 1.44, 0.0),
+            color=skin_col,
+        )
+
+        # Голова (овальна пропорція) та риси обличчя
+        head_ent = Entity(parent=rig, name="npc_head", position=(0.0, 1.66, 0.0))
+        Entity(
+            parent=head_ent,
+            name="npc_head_base",
+            model="sphere",
+            scale=(0.25, 0.31, 0.26),
+            position=(0.0, 0.0, 0.0),
+            color=skin_col,
+        )
+        Entity(
+            parent=head_ent,
+            name="npc_nose",
+            model="cube",
+            scale=(0.032, 0.045, 0.055),
+            position=(0.0, -0.01, -0.14),
+            color=skin_col,
+        )
+        Entity(
+            parent=head_ent,
+            name="npc_mouth",
+            model="cube",
+            scale=(0.065, 0.016, 0.02),
+            position=(0.0, -0.075, -0.125),
+            color=_rgb255((156, 52, 48)),
+        )
+
+        eye_col = _rgb255((32, 48, 72))
+        for ex in (-0.058, 0.058):
+            Entity(
+                parent=head_ent,
+                name="npc_eye",
+                model="sphere",
+                scale=(0.028, 0.028, 0.022),
+                position=(ex, 0.03, -0.122),
+                color=eye_col,
+            )
+
+        hair_dark = _rgb255((155, 145, 130)) if archetype == "lord" else _rgb255((54, 34, 20))
+        for bx in (-0.058, 0.058):
+            Entity(
+                parent=head_ent,
+                name="npc_brow",
+                model="cube",
+                scale=(0.052, 0.015, 0.02),
+                position=(bx, 0.062, -0.125),
+                color=hair_dark,
+            )
+
+        if archetype in ("tall_smile", "dark_beard", "priest", "bandit"):
+            for mx in (-0.035, 0.035):
+                Entity(
+                    parent=head_ent,
+                    name="npc_mustache",
+                    model="cube",
+                    scale=(0.052, 0.02, 0.028),
+                    position=(mx, -0.048, -0.128),
+                    color=hair_dark,
+                )
+
+        if archetype in ("dark_beard", "hagrid_forester", "priest"):
+            beard_h = 0.20 if archetype == "hagrid_forester" else 0.13
+            Entity(
+                parent=head_ent,
+                name="npc_beard",
+                model="sphere",
+                scale=(0.20, beard_h, 0.16),
+                position=(0.0, -0.11, -0.08),
+                color=hair_dark,
+            )
+
+        # Головні убори (хустка зверху/ззаду без закриття очей, шапка/папаха, бриль)
+        if hat_style == "kerchief":
+            Entity(
+                parent=head_ent,
+                name="npc_kerchief_top",
+                model="sphere",
+                scale=(0.26, 0.13, 0.25),
+                position=(0.0, 0.11, 0.03),
                 color=hat_col,
             )
-            if b_scale != 1.0:
-                cap.scale = (cap.scale.x, cap.scale.y, cap.scale.z)
-    except Exception:
-        pass
+            Entity(
+                parent=head_ent,
+                name="npc_kerchief_back",
+                model="cube",
+                scale=(0.24, 0.20, 0.11),
+                position=(0.0, 0.02, 0.09),
+                color=hat_col,
+            )
+        elif hat_style == "straw_bryl":
+            Entity(
+                parent=head_ent,
+                name="npc_bryl_brim",
+                model="cube",
+                scale=(0.50, 0.025, 0.50),
+                position=(0.0, 0.13, 0.0),
+                color=hat_col,
+            )
+            Entity(
+                parent=head_ent,
+                name="npc_bryl_crown",
+                model="sphere",
+                scale=(0.22, 0.12, 0.22),
+                position=(0.0, 0.17, 0.0),
+                color=hat_col,
+            )
+        else:
+            Entity(
+                parent=head_ent,
+                name="npc_hat",
+                model="cube",
+                scale=(0.26, 0.13, 0.27),
+                position=(0.0, 0.13, 0.01),
+                color=hat_col,
+            )
+    except Exception as exc:
+        print(f"[NPC Rig Warning] {exc}")

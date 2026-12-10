@@ -1297,3 +1297,113 @@ def _apply_usivka_step3_world_and_hud(game_obj=None) -> None:
         pass
 
 _apply_usivka_step3_world_and_hud()
+
+def create_authentic_bohun_model(parent_entity) -> None:
+    """Будує деталізованого козацького Сотника Богуна XVII століття."""
+    if parent_entity is None:
+        return
+    from ursina import Entity, color, destroy
+
+    # Видаляємо всі старі примітиви
+    for c in list(getattr(parent_entity, "children", [])):
+        if c.name != "interaction_trigger" and getattr(c, "is_hud", False) is False:
+            try:
+                destroy(c)
+            except Exception:
+                pass
+
+    # Палітра кольорів
+    c_crimson = color.rgb(0.62, 0.06, 0.10)   # Темно-червоне, бордове сукно жупана
+    c_dark_red = color.rgb(0.48, 0.04, 0.06)  # Внутрішні складки / верх шапки
+    c_gold = color.rgb(0.85, 0.68, 0.15)      # Декоративні застібки, пояс, гарда
+    c_brass = color.rgb(0.72, 0.54, 0.12)     # Окуття шаблі, аграфа
+    c_skin = color.rgb(0.84, 0.61, 0.45)      # Обличчя, шия, кисті
+    c_blue = color.rgb(0.12, 0.22, 0.52)      # Шаровари
+    c_boots = color.rgb(0.24, 0.11, 0.07)     # Чоботи
+    c_fur = color.rgb(0.14, 0.10, 0.09)       # Смушкова шапка
+    c_feather = color.rgb(0.78, 0.74, 0.68)   # Перо
+    c_mustache = color.rgb(0.08, 0.06, 0.05)  # Вуса
+
+    # --- 1. ШИЯ ТА ГОЛОВА ---
+    # Високий комір-стійка жупана
+    Entity(parent=parent_entity, model="cube", position=(0, 1.82, 0), scale=(0.18, 0.14, 0.18), color=c_crimson)
+    Entity(parent=parent_entity, model="cube", position=(0, 1.82, 0.08), scale=(0.19, 0.14, 0.04), color=c_gold) # Оздоблення коміра
+    # Шия
+    Entity(parent=parent_entity, model="cube", position=(0, 1.89, 0), scale=(0.14, 0.12, 0.14), color=c_skin)
+    # Голова
+    head = Entity(parent=parent_entity, model="cube", position=(0, 2.06, 0), scale=(0.28, 0.28, 0.26), color=c_skin)
+
+    # Очі
+    Entity(parent=head, model="cube", position=(-0.07, 0.04, 0.135), scale=(0.04, 0.02, 0.01), color=color.rgb(0.1, 0.1, 0.1))
+    Entity(parent=head, model="cube", position=(0.07, 0.04, 0.135), scale=(0.04, 0.02, 0.01), color=color.rgb(0.1, 0.1, 0.1))
+
+    # Справжні довгі козацькі вуса, що звисають донизу
+    # Основа під носом
+    Entity(parent=head, model="cube", position=(0, -0.05, 0.14), scale=(0.18, 0.035, 0.025), color=c_mustache)
+    # Ліві звисаючі пасма (довгі, нижче підборіддя)
+    Entity(parent=head, model="cube", position=(-0.08, -0.14, 0.14), scale=(0.035, 0.18, 0.025), rotation=(0, 0, 12), color=c_mustache)
+    Entity(parent=head, model="cube", position=(-0.11, -0.25, 0.13), scale=(0.025, 0.14, 0.025), rotation=(0, 0, 25), color=c_mustache)
+    # Праві звисаючі пасма
+    Entity(parent=head, model="cube", position=(0.08, -0.14, 0.14), scale=(0.035, 0.18, 0.025), rotation=(0, 0, -12), color=c_mustache)
+    Entity(parent=head, model="cube", position=(0.11, -0.25, 0.13), scale=(0.025, 0.14, 0.025), rotation=(0, 0, -25), color=c_mustache)
+
+    # --- 2. КОЗАЦЬКА ШАПКА З ПЕРОМ (XVII ст.) ---
+    # Хутряна основа (кучма)
+    Entity(parent=head, model="cube", position=(0, 0.18, 0), scale=(0.34, 0.15, 0.32), color=c_fur)
+    Entity(parent=head, model="cube", position=(0, 0.22, 0), scale=(0.32, 0.12, 0.30), color=c_fur)
+    # Бордовий сукняний верх (округла тулія)
+    Entity(parent=head, model="cube", position=(0, 0.29, 0), scale=(0.28, 0.10, 0.26), color=c_dark_red)
+    # Металева аграфа (застібка пера збоку справа)
+    Entity(parent=head, model="cube", position=(0.14, 0.23, 0.08), scale=(0.05, 0.06, 0.04), color=c_brass)
+    # Велике декоративне перо, спрямоване вгору і трохи назад
+    Entity(parent=head, model="cube", position=(0.17, 0.38, 0.06), scale=(0.03, 0.28, 0.02), rotation=(-15, 0, -10), color=c_feather)
+    Entity(parent=head, model="cube", position=(0.21, 0.52, 0.03), scale=(0.025, 0.20, 0.02), rotation=(-25, 0, -15), color=c_feather)
+
+    # --- 3. ІСТОРИЧНИЙ ЖУПАН (XVII ст.) ---
+    # Приталена верхня частина
+    Entity(parent=parent_entity, model="cube", position=(0, 1.48, 0), scale=(0.52, 0.50, 0.34), color=c_crimson)
+    # Ряд декоративних застібок (гудзиків/пасиків по центру)
+    for z in range(6):
+        Entity(parent=parent_entity, model="cube", position=(0, 1.62 - z * 0.06, 0.175), scale=(0.08, 0.02, 0.02), color=c_gold)
+
+    # Пояс-кушак на талії
+    Entity(parent=parent_entity, model="cube", position=(0, 1.18, 0), scale=(0.56, 0.12, 0.38), color=c_gold)
+    # Звисаючі кінці пояса
+    Entity(parent=parent_entity, model="cube", position=(0.08, 0.94, 0.19), scale=(0.11, 0.36, 0.03), rotation=(0, 0, -4), color=c_gold)
+
+    # Вільні розкльошені поли жупана (до колін)
+    Entity(parent=parent_entity, model="cube", position=(0, 0.92, 0), scale=(0.58, 0.40, 0.40), color=c_crimson)
+    Entity(parent=parent_entity, model="cube", position=(0, 0.68, 0), scale=(0.62, 0.32, 0.42), color=c_crimson)
+
+    # Довгі вузькі рукави
+    Entity(parent=parent_entity, model="cube", position=(-0.32, 1.42, 0), scale=(0.14, 0.58, 0.18), color=c_crimson)
+    Entity(parent=parent_entity, model="cube", position=(0.32, 1.42, 0), scale=(0.14, 0.58, 0.18), color=c_crimson)
+    # Оздоблення манжетів
+    Entity(parent=parent_entity, model="cube", position=(-0.32, 1.14, 0), scale=(0.15, 0.04, 0.19), color=c_gold)
+    Entity(parent=parent_entity, model="cube", position=(0.32, 1.14, 0), scale=(0.15, 0.04, 0.19), color=c_gold)
+    # Кисті рук
+    Entity(parent=parent_entity, model="cube", position=(-0.32, 1.07, 0), scale=(0.11, 0.11, 0.11), color=c_skin)
+    Entity(parent=parent_entity, model="cube", position=(0.32, 1.07, 0), scale=(0.11, 0.11, 0.11), color=c_skin)
+
+    # --- 4. ШАБЛЯ З РІЗЬБЛЕНИМИ ОКУТТЯМИ ТА ГАРДОЮ ---
+    saber_node = Entity(parent=parent_entity, position=(-0.33, 0.92, -0.06), rotation=(22, -18, 8))
+    # Руків'я з нахилом
+    Entity(parent=saber_node, model="cube", position=(0, 0.24, 0.03), scale=(0.035, 0.14, 0.045), rotation=(0, 0, -5), color=c_brass)
+    # Гарда / Перехрестя
+    Entity(parent=saber_node, model="cube", position=(0, 0.16, 0.03), scale=(0.14, 0.03, 0.05), color=c_gold)
+    # Верхнє окуття піхов (устьє)
+    Entity(parent=saber_node, model="cube", position=(0, 0.10, 0.01), scale=(0.045, 0.08, 0.065), color=c_brass)
+    # Вигнуті піхви
+    Entity(parent=saber_node, model="cube", position=(0, -0.16, -0.02), scale=(0.035, 0.44, 0.055), rotation=(6, 0, 0), color=color.rgb(0.12, 0.12, 0.12))
+    Entity(parent=saber_node, model="cube", position=(-0.02, -0.42, -0.06), scale=(0.032, 0.30, 0.052), rotation=(14, 0, 0), color=color.rgb(0.12, 0.12, 0.12))
+    # Металеві різьблені обоймиці та наконечник піхов
+    Entity(parent=saber_node, model="cube", position=(0, -0.02, -0.01), scale=(0.04, 0.03, 0.06), color=c_gold)
+    Entity(parent=saber_node, model="cube", position=(-0.01, -0.22, -0.03), scale=(0.038, 0.03, 0.058), color=c_gold)
+    Entity(parent=saber_node, model="cube", position=(-0.03, -0.54, -0.08), scale=(0.035, 0.08, 0.055), color=c_brass)
+
+    # --- 5. НОГИ (ШАРОВАРИ ТА ЧОБОТИ) ---
+    Entity(parent=parent_entity, model="cube", position=(-0.14, 0.38, 0), scale=(0.19, 0.52, 0.22), color=c_blue)
+    Entity(parent=parent_entity, model="cube", position=(0.14, 0.38, 0), scale=(0.19, 0.52, 0.22), color=c_blue)
+    # Чоботи
+    Entity(parent=parent_entity, model="cube", position=(-0.14, 0.08, 0.03), scale=(0.17, 0.16, 0.22), color=c_boots)
+    Entity(parent=parent_entity, model="cube", position=(0.14, 0.08, 0.03), scale=(0.17, 0.16, 0.22), color=c_boots)
