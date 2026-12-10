@@ -281,7 +281,6 @@ class ChurchComplexEntity(Entity):
             })
 
         self._sync_day_night(force=True)
-        _shift_onufrii_right_of_church_door(self, dx=3.6)
 
     def _detect_day_and_daytime(self) -> tuple[int, bool]:
         tm = self.time_manager

@@ -481,3 +481,117 @@ class FoxEntity(IInteractable):
 
     def interact(self, player) -> None:
         self.event_bus.publish("PLAYER_STRIKE", self)
+
+
+def _build_humanlike_npc_rig(root_entity, cfg, head_pos, torso_pos, left_arm_pos, right_arm_pos, left_leg_pos, right_leg_pos, textures_dict):
+    """Додає анатомічні деталі (шия, плечі, риси обличчя, волосся/головний убір, пояс, чоботи) поверх базового ригу."""
+    try:
+        from ursina import Entity, color
+        b_scale = float(getattr(cfg, "body_scale", 1.0) or 1.0)
+        is_robe = bool(getattr(cfg, "is_long_robe", False))
+        archetype = getattr(cfg, "face_archetype", "")
+        hat_style = getattr(cfg, "hat_style", "")
+
+        skin_col = color.rgba(*getattr(cfg, "skin_rgba", (210, 165, 128, 255)))
+        sleeve_col = color.rgba(*getattr(cfg, "sleeve_rgba", (140, 120, 95, 255)))
+        boot_col = color.rgba(*getattr(cfg, "boot_rgba", (48, 32, 22, 255)))
+        hat_col = color.rgba(*getattr(cfg, "hat_rgba", (60, 45, 35, 255)))
+
+        # Шия між тулубом і головою
+        Entity(
+            parent=root_entity,
+            model="cube",
+            scale=(0.20 * b_scale, 0.16 * b_scale, 0.20 * b_scale),
+            position=(head_pos.x, head_pos.y - 0.24 * b_scale, head_pos.z),
+            color=skin_col,
+        )
+
+        # Плечовий пояс і пояс на талії
+        Entity(
+            parent=root_entity,
+            model="cube",
+            scale=(0.68 * b_scale, 0.14 * b_scale, 0.34 * b_scale),
+            position=(torso_pos.x, torso_pos.y + 0.30 * b_scale, torso_pos.z),
+            color=sleeve_col,
+        )
+        belt_color = color.rgba(88, 54, 26, 255) if not is_robe else color.rgba(52, 46, 42, 255)
+        Entity(
+            parent=root_entity,
+            model="cube",
+            scale=(0.56 * b_scale, 0.08 * b_scale, 0.32 * b_scale),
+            position=(torso_pos.x, torso_pos.y - 0.18 * b_scale, torso_pos.z),
+            color=belt_color,
+        )
+
+        # Округліша форма голови + ніс і брови/борода залежно від типажу
+        Entity(
+            parent=root_entity,
+            model="sphere",
+            scale=(0.38 * b_scale, 0.42 * b_scale, 0.38 * b_scale),
+            position=(head_pos.x, head_pos.y + 0.02 * b_scale, head_pos.z),
+            color=skin_col,
+        )
+        Entity(
+            parent=root_entity,
+            model="cube",
+            scale=(0.06 * b_scale, 0.08 * b_scale, 0.08 * b_scale),
+            position=(head_pos.x, head_pos.y - 0.01 * b_scale, head_pos.z - 0.20 * b_scale),
+            color=skin_col,
+        )
+        brow_col = color.rgba(46, 32, 22, 255) if archetype != "lord" else color.rgba(165, 155, 140, 255)
+        Entity(
+            parent=root_entity,
+            model="cube",
+            scale=(0.24 * b_scale, 0.03 * b_scale, 0.03 * b_scale),
+            position=(head_pos.x, head_pos.y + 0.08 * b_scale, head_pos.z - 0.19 * b_scale),
+            color=brow_col,
+        )
+
+        if archetype in ("dark_beard", "hagrid_forester", "priest"):
+            beard_h = 0.28 if archetype == "hagrid_forester" else 0.16
+            beard_w = 0.34 if archetype == "hagrid_forester" else 0.24
+            beard_col = color.rgba(42, 28, 18, 255) if archetype != "priest" else color.rgba(140, 130, 120, 255)
+            Entity(
+                parent=root_entity,
+                model="sphere",
+                scale=(beard_w * b_scale, beard_h * b_scale, 0.20 * b_scale),
+                position=(head_pos.x, head_pos.y - (0.12 + beard_h * 0.25) * b_scale, head_pos.z - 0.12 * b_scale),
+                color=beard_col,
+            )
+
+        if hat_style == "hagrid_mane":
+            Entity(
+                parent=root_entity,
+                model="sphere",
+                scale=(0.56 * b_scale, 0.54 * b_scale, 0.50 * b_scale),
+                position=(head_pos.x, head_pos.y + 0.06 * b_scale, head_pos.z + 0.04 * b_scale),
+                color=hat_col,
+            )
+        elif hat_style == "straw_bryl":
+            Entity(
+                parent=root_entity,
+                model="cylinder",
+                scale=(0.76 * b_scale, 0.04 * b_scale, 0.76 * b_scale),
+                position=(head_pos.x, head_pos.y + 0.20 * b_scale, head_pos.z),
+                color=hat_col,
+            )
+
+        # Чоботи внизу ніг та кисті на кінцях рук
+        for leg_p in (left_leg_pos, right_leg_pos):
+            Entity(
+                parent=root_entity,
+                model="cube",
+                scale=(0.21 * b_scale, 0.22 * b_scale, 0.28 * b_scale),
+                position=(leg_p.x, 0.11 * b_scale, leg_p.z - 0.03 * b_scale),
+                color=boot_col,
+            )
+        for arm_p in (left_arm_pos, right_arm_pos):
+            Entity(
+                parent=root_entity,
+                model="sphere",
+                scale=(0.14 * b_scale, 0.14 * b_scale, 0.14 * b_scale),
+                position=(arm_p.x, arm_p.y - 0.34 * b_scale, arm_p.z),
+                color=skin_col,
+            )
+    except Exception:
+        pass

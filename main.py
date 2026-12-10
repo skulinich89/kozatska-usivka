@@ -339,11 +339,11 @@ class CossackSlobodaApp:
         OstrivFarmBuilder.build_wattle_yard(Vec3(136, 0, -24.5), width=12.5, depth=12.5)
 
         # 8. Церква з власним огородженим двором, дзвіницею поруч та криницею-журавлем у дворі
-        self._build_church(Vec3(30, 0, -11))
-        OstrivFarmBuilder.build_wattle_yard(Vec3(32, 0, -9.5), width=22.0, depth=19.0, gate_width=3.2)
+        # Стару коробку церкви на (30, 0, -11) прибрано, щоб не перекривала інтер'єр ChurchComplexEntity
+        OstrivFarmBuilder.build_wattle_yard(Vec3(30.5, 0, -8.5), width=25.0, depth=21.5, gate_width=3.2)
         self.bell_tower = ChurchBellTowerEntity(Vec3(39.5, 0, -11.5), self.event_bus)
         self.church_complex = ChurchComplexEntity(Vec3(30, 0, -11), self.event_bus, self.player_state, self.time_manager)
-        self.shadoof_well = ShadoofWellEntity(Vec3(24.5, 0, -5.5), self.event_bus, self.player_state)
+        self.shadoof_well = ShadoofWellEntity(Vec3(20.4, 0, -1.2), self.event_bus, self.player_state)
 
         # 9. Хата Сотника Богуна на краю села позаду церкви (не біля поля і корівника) з тином та зброярнею біля стіни
         self._build_house(Vec3(56, 0, -28), is_manor=False, painted=True)
@@ -524,7 +524,7 @@ class CossackSlobodaApp:
             ("Пастух Грицько", "Пастух", Vec3(-17.5, 0, 2), shepherd_cfg),
             ("Лісник Омелько", "Лісник", Vec3(136, 0, -21.5), forester_cfg),
             ("Сотник Богун", "Сотник", Vec3(54.5, 0, -22.8), sotnyk_cfg),
-            ("Панотець Онуфрій", "Священник", Vec3(33.8, 0, -6.1), priest_cfg),
+            ("Панотець Онуфрій", "Священник", Vec3(34.2, 0, -4.2), priest_cfg),
             ("Пан Ярема", "Землевласник", Vec3(13, 0, -14), lord_cfg),
         ]
         for name, role, pos, cfg in npc_specs:
