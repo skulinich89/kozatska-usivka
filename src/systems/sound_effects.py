@@ -156,45 +156,90 @@ class SoundEffectsManager:
         return cls._write_wav("sfx_background_music.wav", samples, sr, overwrite=False)
 
     @classmethod
+    def _resolve_pidmanula_track(cls) -> str | None:
+        base_dir = os.path.abspath(os.getcwd())
+        for filename in ("Pidmanula.wav", "Pidmanula.ogg"):
+            for rel in (
+                f"sound/{filename}",
+                filename,
+                f"assets/sound/{filename}",
+                f"assets/music/{filename}",
+            ):
+                full_path = os.path.join(base_dir, rel.replace("/", os.sep))
+                if os.path.isfile(full_path):
+                    return rel
+        return None
+
+    @classmethod
+    def _stop_pidmanula_player(cls) -> None:
+        player = getattr(cls, "_bg_music_audio", None)
+        if player is not None:
+            try:
+                if hasattr(player, "stop"):
+                    player.stop()
+            except Exception:
+                pass
+            try:
+                player.loop = False
+                player.volume = 0
+            except Exception:
+                pass
+            try:
+                from ursina import destroy
+                destroy(player)
+            except Exception:
+                try:
+                    player.enabled = False
+                except Exception:
+                    pass
+        cls._bg_music_audio = None
+
+    @classmethod
     def sync_background_music(cls) -> None:
         try:
             from ursina import Audio
-            if cls._bg_music_path is None:
-                cls._bg_music_path = cls._build_background_music_wav()
-            if not cls._bg_music_path:
+
+            track_path = cls._resolve_pidmanula_track()
+            if not track_path:
+                if not getattr(cls, "_pidmanula_missing_logged", False):
+                    cls._pidmanula_missing_logged = True
+                    print("[BGM] Не знайдено sound/Pidmanula.wav або sound/Pidmanula.ogg")
                 return
+
             target_vol = cls._effective_music_gain()
             should_play = bool(cls.music_enabled and target_vol > 0.005)
 
             if not should_play:
-                if cls._bg_music_audio is not None:
-                    try:
-                        cls._bg_music_audio.stop()
-                    except Exception:
-                        pass
-                    try:
-                        from ursina import destroy
-                        destroy(cls._bg_music_audio)
-                    except Exception:
-                        pass
-                    cls._bg_music_audio = None
+                cls._stop_pidmanula_player()
                 return
 
-            if cls._bg_music_audio is None:
-                cls._bg_music_audio = Audio(
-                    cls._bg_music_path,
-                    volume=target_vol,
+            if getattr(cls, "_bg_music_path", None) != track_path:
+                cls._stop_pidmanula_player()
+                cls._bg_music_path = track_path
+
+            player = getattr(cls, "_bg_music_audio", None)
+            if player is None:
+                player = Audio(
+                    track_path,
                     loop=True,
                     autoplay=True,
+                    volume=target_vol,
+                    pitch=1.0,
                 )
+                if getattr(player, "clip", None) is None:
+                    if not getattr(cls, "_pidmanula_load_failed_logged", False):
+                        cls._pidmanula_load_failed_logged = True
+                        print(f"[BGM] Не вдалося завантажити кліп: {track_path}")
+                    return
+                cls._bg_music_audio = player
             else:
-                cls._bg_music_audio.volume = target_vol
-                if not getattr(cls._bg_music_audio, "playing", False):
-                    cls._bg_music_audio.play()
-        except Exception:
-            pass
-
-    @staticmethod
+                player.loop = True
+                player.pitch = 1.0
+                player.volume = target_vol
+                if not getattr(player, "playing", False):
+                    player.play()
+        except Exception as exc:
+            print(f"[BGM] Помилка синхронізації фонової музики: {exc}")
     def _biquad_bandpass(samples: list[float], sr: int, center_hz: float, q: float = 4.5) -> list[float]:
         w0 = 2.0 * math.pi * center_hz / sr
         alpha = math.sin(w0) / (2.0 * q)

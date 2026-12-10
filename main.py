@@ -1407,3 +1407,129 @@ def create_authentic_bohun_model(parent_entity) -> None:
     # Чоботи
     Entity(parent=parent_entity, model="cube", position=(-0.14, 0.08, 0.03), scale=(0.17, 0.16, 0.22), color=c_boots)
     Entity(parent=parent_entity, model="cube", position=(0.14, 0.08, 0.03), scale=(0.17, 0.16, 0.22), color=c_boots)
+
+def _resolve_custom_bgm_path() -> str | None:
+    base_dir = os.path.abspath(os.getcwd())
+    candidates = [
+        os.path.join(base_dir, "sound", "Pidmanula.mp3"),
+        os.path.join(base_dir, "assets", "sound", "Pidmanula.mp3"),
+        os.path.join(base_dir, "assets", "music", "Pidmanula.mp3"),
+        os.path.join(base_dir, "music", "Pidmanula.mp3"),
+        os.path.join(base_dir, "Pidmanula.mp3"),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    for root, _, files in os.walk(base_dir):
+        if "Pidmanula.mp3" in files:
+            return os.path.join(root, "Pidmanula.mp3")
+    return None
+
+
+def _stop_legacy_background_music(game_obj=None) -> None:
+    candidates = []
+    if game_obj is not None:
+        for attr in ("bgm", "music", "bg_music", "ambient_music", "music_audio", "current_bgm"):
+            val = getattr(game_obj, attr, None)
+            if val is not None:
+                candidates.append(val)
+    for attr in ("bgm", "music", "bg_music", "ambient_music"):
+        val = globals().get(attr)
+        if val is not None:
+            candidates.append(val)
+
+    custom_player = globals().get("_USIVKA_CUSTOM_BGM_PLAYER")
+    for item in candidates:
+        if item is custom_player:
+            continue
+        try:
+            if hasattr(item, "stop"):
+                item.stop()
+        except Exception:
+            pass
+        try:
+            if hasattr(item, "loop"):
+                item.loop = False
+        except Exception:
+            pass
+        try:
+            if hasattr(item, "volume"):
+                item.volume = 0
+        except Exception:
+            pass
+
+
+def _get_target_music_volume(game_obj=None) -> float:
+    for obj in (game_obj, globals().get("game")):
+        if obj is not None:
+            for attr in ("music_volume", "bgm_volume", "music_vol"):
+                if hasattr(obj, attr):
+                    try:
+                        return max(0.0, min(1.0, float(getattr(obj, attr))))
+                    except Exception:
+                        pass
+            settings = getattr(obj, "settings", None)
+            if isinstance(settings, dict):
+                for key in ("music_volume", "bgm_volume", "music"):
+                    if key in settings:
+                        try:
+                            return max(0.0, min(1.0, float(settings[key])))
+                        except Exception:
+                            pass
+    return 0.6
+
+
+def start_custom_background_music(game_obj=None) -> None:
+    from ursina import Audio
+
+    _stop_legacy_background_music(game_obj)
+    track_path = _resolve_custom_bgm_path()
+    if not track_path:
+        return
+
+    vol = _get_target_music_volume(game_obj)
+    player = globals().get("_USIVKA_CUSTOM_BGM_PLAYER")
+
+    if player is not None:
+        try:
+            if getattr(player, "clip", None) != track_path:
+                player.stop()
+                player = None
+        except Exception:
+            player = None
+
+    if player is None:
+        player = Audio(
+            track_path,
+            loop=True,
+            autoplay=True,
+            volume=vol,
+            pitch=1.0,
+        )
+        globals()["_USIVKA_CUSTOM_BGM_PLAYER"] = player
+    else:
+        try:
+            player.loop = True
+            player.pitch = 1.0
+            player.volume = vol
+            if not getattr(player, "playing", False):
+                player.play()
+        except Exception:
+            pass
+
+
+def sync_custom_background_music_volume(game_obj=None) -> None:
+    _stop_legacy_background_music(game_obj)
+    player = globals().get("_USIVKA_CUSTOM_BGM_PLAYER")
+    if player is None:
+        start_custom_background_music(game_obj)
+        return
+    try:
+        player.loop = True
+        player.pitch = 1.0
+        player.volume = _get_target_music_volume(game_obj)
+        if not getattr(player, "playing", False):
+            player.play()
+    except Exception:
+        pass
+
