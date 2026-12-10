@@ -1,8 +1,66 @@
 import textwrap
-from ursina import Entity, Text, Button, color, camera, invoke, destroy, application, mouse, window
+from ursina import Texture, Entity, Text, Button, color, camera, invoke, destroy, application, mouse, window
 from src.graphics.texture_factory import TextureFactory
 from src.core.player_state import PlayerState, ITEM_CATALOG, CRAFTING_RECIPES, COOKING_RECIPES, SKILL_LABELS
 from src.systems.sound_effects import SoundEffectsManager
+
+
+
+def _create_parchment_bg_texture() -> Texture:
+    import random
+    from PIL import Image, ImageDraw, ImageFilter
+
+    w, h = 512, 768
+    img = Image.new("RGBA", (w, h), (212, 189, 152, 255))
+    px = img.load()
+    rng = random.Random(1210)
+    for y in range(h):
+        ny = y / float(h - 1)
+        for x in range(w):
+            nx = x / float(w - 1)
+            edge = max(abs(nx - 0.5) * 2.0, abs(ny - 0.5) * 2.0)
+            vignette = 1.0 - 0.14 * (edge ** 1.6)
+            grain = rng.randint(-10, 10)
+            r = max(0, min(255, int(216 * vignette + grain)))
+            g = max(0, min(255, int(192 * vignette + grain)))
+            b = max(0, min(255, int(152 * vignette + grain)))
+            px[x, y] = (r, g, b, 255)
+
+    draw = ImageDraw.Draw(img)
+    for cy in (195, 365, 535):
+        pts = [(w // 2, cy - 11), (w // 2 + 16, cy), (w // 2, cy + 11), (w // 2 - 16, cy)]
+        draw.polygon(pts, fill=(118, 126, 74, 150))
+
+    img = img.filter(ImageFilter.GaussianBlur(radius=0.5))
+    return Texture(img)
+
+
+def _create_hex_button_texture() -> Texture:
+    from PIL import Image, ImageDraw
+
+    w, h = 512, 96
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    tip = 34
+    poly = [
+        (tip, 8),
+        (w - tip, 8),
+        (w - 6, h // 2),
+        (w - tip, h - 8),
+        (tip, h - 8),
+        (6, h // 2),
+    ]
+    shadow_poly = [(x, y + 4) for (x, y) in poly]
+    draw.polygon(shadow_poly, fill=(65, 48, 30, 120))
+    draw.polygon(poly, fill=(224, 214, 194, 255), outline=(112, 96, 74, 255))
+    inner = [
+        (tip + 3, 13),
+        (w - tip - 3, 13),
+        (w - 13, h // 2),
+        (tip + 3, 16),
+    ]
+    draw.polygon(inner, fill=(244, 238, 224, 140))
+    return Texture(img)
 
 
 class GameHUD:
@@ -369,131 +427,171 @@ class GameHUD:
         )
         self.craft_buttons: list[Button] = []
 
-        # --- МЕНЮ ПАУЗИ (ESC) ---
+        # --- МЕНЮ ПАУЗИ (ESC) ЗА РЕФЕРЕНСОМ ---
+        parchment_tex = _create_parchment_bg_texture()
+        hex_btn_tex = _create_hex_button_texture()
+        audio_box_tex = TextureFactory.create_ui_panel_texture(
+            rgba=(226, 214, 190, 252),
+            border_rgba=(126, 102, 72, 255),
+        )
+
         self.pause_menu = Entity(
             parent=camera.ui,
             model="quad",
-            scale=(0.68, 0.78),
+            scale=(0.62, 0.92),
             position=(0, 0),
-            texture=inv_tex,
+            texture=parchment_tex,
             enabled=False,
         )
-        Text(
+
+        # Компенсуємо scale=(0.62, 0.92) батьківського pause_menu для великого читабельного тексту
+        hex_text_scale = (1.65 / 0.62, (1.55 / 0.92) * 6.0)
+
+        def _make_static_hex_button(label: str, y_pos: float, handler):
+            btn = Button(
+                parent=self.pause_menu,
+                text=label,
+                text_color=color.black,
+                model="quad",
+                texture=hex_btn_tex,
+                color=color.white,
+                highlight_color=color.white,
+                pressed_color=color.white,
+                scale=(0.88, 0.115),
+                position=(0, y_pos),
+                z=-0.02,
+                on_click=handler,
+            )
+            btn.highlight_scale = 1.0
+            btn.pressed_scale = 1.0
+            if btn.text_entity is not None:
+                btn.text_entity.color = color.black
+                btn.text_entity.scale = hex_text_scale
+                btn.text_entity.z = -0.03
+
+            def _on_enter(b=btn):
+                b.scale = (0.88, 0.115)
+                if b.text_entity is not None:
+                    b.text_entity.color = color.rgb(195, 32, 32)
+                    b.text_entity.scale = hex_text_scale
+
+            def _on_exit(b=btn):
+                b.scale = (0.88, 0.115)
+                if b.text_entity is not None:
+                    b.text_entity.color = color.black
+                    b.text_entity.scale = hex_text_scale
+
+            btn.on_mouse_enter = _on_enter
+            btn.on_mouse_exit = _on_exit
+            return btn
+
+        def _make_static_small_button(label: str, pos: tuple[float, float], sc: tuple[float, float], bg_col, handler):
+            is_pm = label in ("+", "-")
+            pm_mult = 2.0 if is_pm else 1.0
+            b = Button(
+                parent=self._pause_audio_box,
+                text=label,
+                text_color=color.black,
+                scale=sc,
+                position=pos,
+                z=-0.05,
+                color=bg_col,
+                highlight_color=bg_col,
+                pressed_color=bg_col,
+                on_click=handler,
+            )
+            b.highlight_scale = 1.0
+            b.pressed_scale = 1.0
+            if b.text_entity is not None:
+                b.text_entity.color = color.black
+                b.text_entity.scale = ((1.35 / sc[0]) * pm_mult, (1.35 / sc[1]) * pm_mult)
+                b.text_entity.z = -0.06
+
+            def _enter(btn_ref=b, fixed_sc=sc):
+                btn_ref.scale = fixed_sc
+                if btn_ref.text_entity is not None:
+                    btn_ref.text_entity.color = color.rgb(195, 32, 32)
+                    btn_ref.text_entity.scale = ((1.35 / fixed_sc[0]) * pm_mult, (1.35 / fixed_sc[1]) * pm_mult)
+
+            def _exit(btn_ref=b, fixed_sc=sc):
+                btn_ref.scale = fixed_sc
+                if btn_ref.text_entity is not None:
+                    btn_ref.text_entity.color = color.black
+                    btn_ref.text_entity.scale = ((1.35 / fixed_sc[0]) * pm_mult, (1.35 / fixed_sc[1]) * pm_mult)
+
+            b.on_mouse_enter = _enter
+            b.on_mouse_exit = _exit
+            return b
+
+        _make_static_hex_button("Продовжити гру (Esc)", 0.36, self.toggle_pause_menu)
+        _make_static_hex_button("Повний екран (Alt+Enter)", 0.21, self.toggle_fullscreen)
+        _make_static_hex_button("Вийти з гри", 0.06, application.quit)
+
+        box_w, box_h = 0.90, 0.45
+        self._pause_audio_box = Entity(
             parent=self.pause_menu,
-            text="ПАУЗА та АУДІО — Козацька Усівка",
-            position=(0, 0.42),
+            model="quad",
+            texture=audio_box_tex,
+            color=color.white,
+            scale=(box_w, box_h),
+            position=(0, -0.24),
+            z=-0.02,
+            enabled=True,
+        )
+
+        # Компенсуємо scale pause_menu і _pause_audio_box для чіткого великого шрифту
+        base_sx = 1.0 / (0.62 * box_w)
+        base_sy = 1.0 / (0.92 * box_h)
+
+        Text(
+            parent=self._pause_audio_box,
+            text="Налаштування аудіо",
+            position=(0, 0.38),
+            z=-0.05,
             origin=(0, 0),
-            scale=(1.35, 1.45),
-            color=color.rgb(255, 215, 95),
+            scale=(1.22 * base_sx, 1.22 * base_sy),
+            color=color.black,
         )
 
         self._master_vol_label = Text(
-            parent=self.pause_menu,
+            parent=self._pause_audio_box,
             text="",
-            position=(-0.38, 0.28),
+            position=(-0.45, 0.14),
+            z=-0.05,
             origin=(-0.5, 0),
-            scale=(1.05, 1.15),
-            color=color.rgb(235, 240, 245),
+            scale=(1.04 * base_sx, 1.04 * base_sy),
+            color=color.black,
         )
-        b_m_minus = Button(
-            parent=self.pause_menu, text="-", text_color=color.black,
-            scale=(0.08, 0.08), position=(0.24, 0.28), color=color.rgb(225, 195, 130),
-            on_click=lambda: self._adjust_audio("master", -0.1),
-        )
-        b_m_minus.text_entity.color = color.black
-        b_m_plus = Button(
-            parent=self.pause_menu, text="+", text_color=color.black,
-            scale=(0.08, 0.08), position=(0.35, 0.28), color=color.rgb(165, 215, 155),
-            on_click=lambda: self._adjust_audio("master", 0.1),
-        )
-        b_m_plus.text_entity.color = color.black
+        _make_static_small_button("-", (0.25, 0.14), (0.09, 0.14), color.rgb(245, 240, 230), lambda: self._adjust_audio("master", -0.1))
+        _make_static_small_button("+", (0.37, 0.14), (0.09, 0.14), color.rgb(245, 240, 230), lambda: self._adjust_audio("master", 0.1))
 
         self._sfx_vol_label = Text(
-            parent=self.pause_menu,
+            parent=self._pause_audio_box,
             text="",
-            position=(-0.38, 0.16),
+            position=(-0.45, -0.07),
+            z=-0.05,
             origin=(-0.5, 0),
-            scale=(1.05, 1.15),
-            color=color.rgb(235, 240, 245),
+            scale=(1.04 * base_sx, 1.04 * base_sy),
+            color=color.black,
         )
-        b_s_minus = Button(
-            parent=self.pause_menu, text="-", text_color=color.black,
-            scale=(0.08, 0.08), position=(0.24, 0.16), color=color.rgb(225, 195, 130),
-            on_click=lambda: self._adjust_audio("sfx", -0.1),
-        )
-        b_s_minus.text_entity.color = color.black
-        b_s_plus = Button(
-            parent=self.pause_menu, text="+", text_color=color.black,
-            scale=(0.08, 0.08), position=(0.35, 0.16), color=color.rgb(165, 215, 155),
-            on_click=lambda: self._adjust_audio("sfx", 0.1),
-        )
-        b_s_plus.text_entity.color = color.black
+        _make_static_small_button("-", (0.25, -0.07), (0.09, 0.14), color.rgb(245, 240, 230), lambda: self._adjust_audio("sfx", -0.1))
+        _make_static_small_button("+", (0.37, -0.07), (0.09, 0.14), color.rgb(245, 240, 230), lambda: self._adjust_audio("sfx", 0.1))
 
         self._music_vol_label = Text(
-            parent=self.pause_menu,
+            parent=self._pause_audio_box,
             text="",
-            position=(-0.38, 0.04),
+            position=(-0.45, -0.28),
+            z=-0.05,
             origin=(-0.5, 0),
-            scale=(1.05, 1.15),
-            color=color.rgb(235, 240, 245),
+            scale=(1.04 * base_sx, 1.04 * base_sy),
+            color=color.black,
         )
-        self._music_checkbox_btn = Button(
-            parent=self.pause_menu,
-            text="X",
-            text_color=color.black,
-            scale=(0.065, 0.065),
-            position=(0.145, 0.04),
-            color=color.rgb(245, 245, 245),
-            on_click=self._toggle_music_checkbox,
+        self._music_checkbox_btn = _make_static_small_button(
+            "X", (0.13, -0.28), (0.08, 0.14), color.rgb(245, 240, 230), self._toggle_music_checkbox
         )
-        if self._music_checkbox_btn.text_entity is not None:
-            self._music_checkbox_btn.text_entity.color = color.black
-        b_mu_minus = Button(
-            parent=self.pause_menu, text="-", text_color=color.black,
-            scale=(0.08, 0.08), position=(0.24, 0.04), color=color.rgb(225, 195, 130),
-            on_click=lambda: self._adjust_audio("music", -0.1),
-        )
-        b_mu_minus.text_entity.color = color.black
-        b_mu_plus = Button(
-            parent=self.pause_menu, text="+", text_color=color.black,
-            scale=(0.08, 0.08), position=(0.35, 0.04), color=color.rgb(165, 215, 155),
-            on_click=lambda: self._adjust_audio("music", 0.1),
-        )
-        b_mu_plus.text_entity.color = color.black
+        _make_static_small_button("-", (0.25, -0.28), (0.09, 0.14), color.rgb(245, 240, 230), lambda: self._adjust_audio("music", -0.1))
+        _make_static_small_button("+", (0.37, -0.28), (0.09, 0.14), color.rgb(245, 240, 230), lambda: self._adjust_audio("music", 0.1))
         self._refresh_audio_labels()
-
-        btn1 = Button(
-            parent=self.pause_menu,
-            text="Продовжити гру (Esc)",
-            text_color=color.black,
-            scale=(0.74, 0.095),
-            position=(0, -0.19),
-            color=color.rgb(156, 208, 142),
-            on_click=self.toggle_pause_menu,
-        )
-        btn1.text_entity.color = color.black
-
-        btn2 = Button(
-            parent=self.pause_menu,
-            text="Повний екран (Alt+Enter)",
-            text_color=color.black,
-            scale=(0.74, 0.095),
-            position=(0, -0.30),
-            color=color.rgb(152, 186, 228),
-            on_click=self.toggle_fullscreen,
-        )
-        btn2.text_entity.color = color.black
-
-        btn3 = Button(
-            parent=self.pause_menu,
-            text="Вийти з гри",
-            text_color=color.black,
-            scale=(0.74, 0.095),
-            position=(0, -0.41),
-            color=color.rgb(228, 138, 138),
-            on_click=application.quit,
-        )
-        btn3.text_entity.color = color.black
 
         event_bus.subscribe("FISH_CAUGHT", self.show_fish_catch_card)
         event_bus.subscribe("QUEST_UPDATED", self.render_quests)
@@ -549,6 +647,12 @@ class GameHUD:
     def _toggle_music_checkbox(self):
         SoundEffectsManager.set_volumes(music_enabled=not SoundEffectsManager.music_enabled)
         self._refresh_audio_labels()
+
+    def _toggle_pause_audio_panel(self):
+        if hasattr(self, "_pause_audio_box") and self._pause_audio_box is not None:
+            self._pause_audio_box.enabled = not self._pause_audio_box.enabled
+            if self._pause_audio_box.enabled:
+                self._refresh_audio_labels()
 
     def toggle_pause_menu(self):
         self.pause_menu.enabled = not self.pause_menu.enabled
